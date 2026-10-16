@@ -1,6 +1,6 @@
 # Kimya
 
-Kimya is a free, browser-based ChemSketch-style chemical structure editor and analysis workspace for pharmacy students. Everything runs in the browser with no backend and no account required.
+Kimya is a free, browser-based chemical structure editor and analysis workspace for pharmacy students. Everything runs in the browser with no backend and no account required.
 
 ## Features
 
