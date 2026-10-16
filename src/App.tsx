@@ -83,7 +83,7 @@ export default function App() {
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
       if (document.querySelector('[role="dialog"], [role="menu"]')) return;
       e.preventDefault();
-      void pasteAction(() => live.current, dispatch, e.clipboardData?.getData('text/plain') ?? '');
+      void pasteAction(() => live.current, dispatch, e.clipboardData);
     };
     document.addEventListener('keydown', onKey);
     window.addEventListener('paste', onPaste);

@@ -9,7 +9,7 @@ const HOVER_ELEMENT: Record<string, string> = {
 /** Delete the selection, or the hovered item when nothing is selected. Returns whether anything was deleted. */
 export function deleteAction(state: AppState, dispatch: Dispatch<Action>): boolean {
   const { selection, hover } = state;
-  if (selection.atoms.length || selection.bonds.length) {
+  if (selection.atoms.length || selection.bonds.length || (selection.objects?.length ?? 0) > 0) {
     dispatch({ type: 'deleteSelection' });
     return true;
   }
@@ -91,6 +91,9 @@ export function handleKey(e: KeyboardEvent, state: AppState, dispatch: Dispatch<
   if (key === 'Escape') return done({ type: 'setTool', tool: 'select' });
   if (key === 'Delete' || key === 'Backspace') {
     return deleteAction(state, dispatch) ? done() : false;
+  }
+  if (key.toLowerCase() === 't' && !e.shiftKey) {
+    return done({ type: 'setTool', tool: 'text' });
   }
 
   const h = state.hover;

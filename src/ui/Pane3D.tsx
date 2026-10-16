@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import { Check, Copy, Loader2, X } from 'lucide-react';
+import { Check, Copy, Loader2, Maximize2, Minimize2, X } from 'lucide-react';
 import type { Doc, Mol3D, View3DMode } from '../types';
 import { embed3d } from '../chem/embed3d';
 import { Viewer3D } from '../view3d/Viewer3D';
@@ -49,6 +49,7 @@ export function Pane3D({ doc, selected, onPick, onClose, phone, runKey }: Props)
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   const [retry, setRetry] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [maximized, setMaximized] = useState(false);
   const handle = useRef<Viewer3DHandle | null>(null);
   const molRef = useRef<Mol3D | null>(null);
   molRef.current = mol;
@@ -56,6 +57,22 @@ export function Pane3D({ doc, selected, onPick, onClose, phone, runKey }: Props)
   const root = useRef<HTMLDivElement>(null);
   const empty = doc.atoms.length === 0;
   const overrides = useMemo(() => new Map(doc.atoms.flatMap((a) => (a.color ? [[a.id, a.color] as [number, string]] : []))), [doc]);
+
+  const onStructureLoaded = useCallback((_id: string) => {
+    if (!phone) setMaximized(true);
+  }, [phone]);
+
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape' && maximized) {
+        e.preventDefault();
+        e.stopPropagation();
+        setMaximized(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [maximized]);
 
   useEffect(() => {
     if (empty) { setMol(null); setStatus({ kind: 'idle' }); return; }
@@ -127,7 +144,7 @@ export function Pane3D({ doc, selected, onPick, onClose, phone, runKey }: Props)
   }
 
   return (
-    <section ref={root} tabIndex={-1} className={'pane3d' + (phone ? ' phone' : '') + (tab === 'protein' ? ' on-protein' : '')} aria-label="3D Viewer">
+    <section ref={root} tabIndex={-1} className={'pane3d' + (phone ? ' phone' : '') + (tab === 'protein' ? ' on-protein' : '') + (maximized && !phone ? ' maximized' : '')} aria-label="3D Viewer">
       <header className="pane3d-head">
         <div className="ptabs" role="tablist" aria-label="3D Viewer">
           {TABS.map((t) => (
@@ -156,6 +173,17 @@ export function Pane3D({ doc, selected, onPick, onClose, phone, runKey }: Props)
             {copied ? 'Copied' : 'Copy 3D Picture'}
           </button>
         )}
+        {!phone && (
+          <button
+            type="button"
+            className="btn-icon"
+            aria-label={maximized ? 'Restore 3D pane' : 'Maximize 3D pane'}
+            title={maximized ? 'Restore (Esc)' : 'Maximize'}
+            onClick={() => setMaximized((v) => !v)}
+          >
+            {maximized ? <Minimize2 size={icon} aria-hidden /> : <Maximize2 size={icon} aria-hidden />}
+          </button>
+        )}
         <button type="button" className="btn-icon" aria-label="Close 3D Viewer" title="Close (Esc)" onClick={onClose}>
           <X size={icon} aria-hidden />
         </button>
@@ -167,7 +195,7 @@ export function Pane3D({ doc, selected, onPick, onClose, phone, runKey }: Props)
           </div>
         )}
         {tab === 'molecule' && note && <div className="pane3d-note">{note}</div>}
-        {seenProtein && <ProteinPanel phone={phone} active={tab === 'protein'} />}
+        {seenProtein && <ProteinPanel phone={phone} active={tab === 'protein'} onLoaded={onStructureLoaded} />}
       </div>
     </section>
   );

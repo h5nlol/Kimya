@@ -3,6 +3,8 @@ import type { Dispatch } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { Action, ContextTarget, Doc } from '../types';
 import { withAtomColor } from '../chem/colors';
+import { bringToFront, deleteObjects, sendToBack } from '../chem/model';
+import { liveEditText } from '../sketcher/Canvas';
 import { ColorSwatches } from './AtomSection';
 import { elColor } from './tools';
 import { useDialog } from './useDialog';
@@ -46,8 +48,9 @@ export function ContextMenu({ target, doc, dispatch, onClose, phone, selection }
   }, [phone, onClose]);
 
   const run = (a: Action) => { dispatch(a); onClose(); };
-  const atom = target.kind === 'atom' ? doc.atoms.find((a) => a.id === target.id) : undefined;
-  const bond = target.kind === 'bond' ? doc.bonds.find((b) => b.id === target.id) : undefined;
+  const object = doc.objects?.find((o) => o.id === target.id);
+  const atom = !object && target.kind === 'atom' ? doc.atoms.find((a) => a.id === target.id) : undefined;
+  const bond = !object && target.kind === 'bond' ? doc.bonds.find((b) => b.id === target.id) : undefined;
   const colorIds = selection?.includes(target.id) ? selection : [target.id];
   const setColor = (hex: string | undefined) => {
     const next = withAtomColor(doc, colorIds, hex);
@@ -56,9 +59,51 @@ export function ContextMenu({ target, doc, dispatch, onClose, phone, selection }
   };
   const del: Action = { type: 'deleteItem', kind: target.kind, id: target.id };
 
+  const menuLabel = object ? (object.kind === 'text' ? 'Text' : 'Picture') : target.kind === 'atom' ? 'Atom' : 'Bond';
   const menu = (
-    <div className="menu-list" role="menu" aria-label={target.kind === 'atom' ? 'Atom' : 'Bond'}>
-      {target.kind === 'atom' ? (
+    <div className="menu-list" role="menu" aria-label={menuLabel}>
+      {object ? (
+        <>
+          {object.kind === 'text' && (
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              onClick={() => {
+                onClose();
+                liveEditText.start?.(object.id);
+              }}
+            >
+              Edit text
+            </button>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => run({ type: 'commit', doc: bringToFront(doc, [object.id]) })}
+          >
+            Bring to Front
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={() => run({ type: 'commit', doc: sendToBack(doc, [object.id]) })}
+          >
+            Send to Back
+          </button>
+          <div className="menu-sep" role="separator" />
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item danger"
+            onClick={() => run({ type: 'commit', doc: deleteObjects(doc, [object.id]), selection: { atoms: [], bonds: [], objects: [] } })}
+          >
+            Delete
+          </button>
+        </>
+      ) : target.kind === 'atom' ? (
         <>
           <div className="ctx-els" role="group" aria-label="Element">
             {QUICK.map((el) => (
@@ -84,16 +129,17 @@ export function ContextMenu({ target, doc, dispatch, onClose, phone, selection }
           >{label}</button>
         ))
       )}
-      <div className="menu-sep" role="separator" />
-      <button type="button" role="menuitem" className="menu-item danger" onClick={() => run(del)}>Delete</button>
+      {!object && <div className="menu-sep" role="separator" />}
+      {!object && <button type="button" role="menuitem" className="menu-item danger" onClick={() => run(del)}>Delete</button>}
     </div>
   );
 
   if (phone) {
+    const title = object ? (object.kind === 'text' ? 'Text' : 'Picture') : target.kind === 'atom' ? `Atom ${atom?.el ?? ''}` : 'Bond';
     return (
       <div className="ctx-sheet-backdrop phone" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
         <div className="ctx-sheet" ref={ref} tabIndex={-1}>
-          <div className="ctx-title">{target.kind === 'atom' ? `Atom ${atom?.el ?? ''}` : 'Bond'}</div>
+          <div className="ctx-title">{title}</div>
           {menu}
         </div>
       </div>

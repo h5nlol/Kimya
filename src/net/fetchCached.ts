@@ -1,4 +1,4 @@
-// The ONLY way the app talks to the network: per-host rate limit, 429/503 retry, IndexedDB cache, in-flight de-duplication.
+// The ONLY way the app talks to the network: per-host rate limit, 429/5xx retry, per-attempt and total timeouts, IndexedDB cache, in-flight de-duplication.
 
 export type FetchCachedOpts = {
   method?: 'GET' | 'POST';
@@ -6,11 +6,16 @@ export type FetchCachedOpts = {
   ttlDays?: number;              // default 7
   as?: 'json' | 'arrayBuffer' | 'text'; // default 'json'
   signal?: AbortSignal;
+  timeoutMs?: number;            // per attempt; default 20 s
 };
 
 const DAY = 86_400_000;
 const BACKOFF_MS = [2000, 4000, 8000];
 const MAX_RETRY_AFTER_MS = 60_000;
+const ATTEMPT_TIMEOUT_MS = 20_000;
+const SERVER_RETRIES = 2;        // 500/502/503/504: at most two retries
+const TOTAL_CAP_MS = 45_000;     // one fetchCached call never takes longer than this
+const isServerError = (status: number) => status >= 500 && status <= 599;
 
 /** Minimum gap between two requests to the same host (the "token bucket" holds one token). */
 const hostGap = (host: string): number => (host === 'ebi.ac.uk' || host.endsWith('.ebi.ac.uk') ? 1000 : 500);
@@ -73,13 +78,31 @@ const nextSlot = new Map<string, number>();
 
 const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
-    if (signal?.aborted) return reject(abortError());
+    if (signal?.aborted) return reject(abortReason(signal));
     const t = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
-    const onAbort = () => { clearTimeout(t); reject(abortError()); };
+    const onAbort = () => { clearTimeout(t); reject(abortReason(signal!)); };
     signal?.addEventListener('abort', onAbort, { once: true });
   });
 
 const abortError = () => new DOMException('Request cancelled', 'AbortError');
+
+/** The error for an aborted signal: the reason it was aborted with (the total-time cap), or a plain cancellation. */
+const abortReason = (signal: AbortSignal): Error => {
+  const r = signal.reason as Error | undefined;
+  return r instanceof Error && r.name !== 'AbortError' ? r : abortError();
+};
+
+/** Rejects as soon as `signal` aborts, otherwise settles like `p`. */
+const raced = <T,>(p: Promise<T>, signal: AbortSignal): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    if (signal.aborted) return reject(abortReason(signal));
+    const onAbort = () => reject(abortReason(signal));
+    signal.addEventListener('abort', onAbort, { once: true });
+    p.then(
+      (v) => { signal.removeEventListener('abort', onAbort); resolve(v); },
+      (e) => { signal.removeEventListener('abort', onAbort); reject(e); },
+    );
+  });
 
 /** Reserve the next slot for `host` (synchronously, so concurrent callers queue in order) and wait for it. */
 async function takeSlot(host: string, signal?: AbortSignal): Promise<void> {
@@ -101,31 +124,46 @@ function retryAfterMs(res: Response): number | null {
 const httpError = (status: number, label: string): Error =>
   new Error(
     status === 429 ? `${label} is busy right now (rate limit). Try again in a minute.`
-    : status === 503 ? `${label} is temporarily unavailable. Try again in a minute.`
+    : isServerError(status) ? `${label} isn't responding right now (server error). Try again later.`
     : status === 404 ? `${label} has no result for this request.`
     : `${label} returned an error (HTTP ${status}).`,
   );
 
 async function request(url: string, host: string, opts: FetchCachedOpts, signal: AbortSignal): Promise<Response> {
   const label = hostLabel(host);
-  const init: RequestInit = { method: opts.method ?? 'GET', signal };
+  const timeoutMs = opts.timeoutMs ?? ATTEMPT_TIMEOUT_MS;
+  const base: RequestInit = { method: opts.method ?? 'GET' };
   if (opts.body !== undefined) {
-    init.body = opts.body;
-    init.headers = { 'Content-Type': 'application/json' };
+    base.body = opts.body;
+    base.headers = { 'Content-Type': 'application/json' };
   }
+  let serverRetries = 0;
   for (let attempt = 0; ; attempt++) {
     await takeSlot(host, signal);
+    // One attempt: its own timeout, and it follows the caller's signal too.
+    const ctl = new AbortController();
+    const state = { timedOut: false };
+    const timer = setTimeout(() => { state.timedOut = true; ctl.abort(); }, timeoutMs);
+    const onParentAbort = () => ctl.abort();
+    signal.addEventListener('abort', onParentAbort, { once: true });
     let res: Response;
     try {
-      res = await fetch(url, init);
+      res = await fetch(url, { ...base, signal: ctl.signal });
     } catch (e) {
-      if (signal.aborted || (e as { name?: string })?.name === 'AbortError') throw abortError();
+      if (signal.aborted) throw abortReason(signal);
+      if (state.timedOut) throw new Error(`${label} took too long to respond. Try again later.`);
+      if ((e as { name?: string })?.name === 'AbortError') throw abortError();
       throw new Error(typeof navigator !== 'undefined' && navigator.onLine === false ? 'No internet connection.' : `Could not reach ${label}. Check your connection and try again.`);
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onParentAbort);
     }
     if (res.ok) return res;
-    if ((res.status === 429 || res.status === 503) && attempt < BACKOFF_MS.length) {
+    const server = isServerError(res.status);
+    if ((res.status === 429 && attempt < BACKOFF_MS.length) || (server && serverRetries < SERVER_RETRIES)) {
       const wait = retryAfterMs(res) ?? BACKOFF_MS[attempt];
       if (wait > MAX_RETRY_AFTER_MS) throw httpError(res.status, label);
+      if (server) serverRetries++;
       await sleep(wait, signal);
       continue;
     }
@@ -138,8 +176,9 @@ type Flight = { promise: Promise<unknown>; ctl: AbortController; subs: number };
 const flights = new Map<string, Flight>();
 
 /**
- * Rate-limited (per host: ebi.ac.uk 1 req/s, rcsb.org 2 req/s, others 2 req/s), retried (429/503: 2s→4s→8s, honours Retry-After),
- * IndexedDB-cached (store 'net', key = method+url+body) fetch. Rejects with a readable Error message.
+ * Rate-limited (per host: ebi.ac.uk 1 req/s, rcsb.org 2 req/s, others 2 req/s), retried (429: 2s→4s→8s, 5xx: at most two retries,
+ * honours Retry-After), each attempt times out after 20 s, the whole call after 45 s, IndexedDB-cached (store 'net', key = method+url+body)
+ * fetch. Failures are never cached. Rejects with a readable Error message.
  */
 export function fetchCached<T = unknown>(url: string, opts: FetchCachedOpts = {}): Promise<T> {
   const as = opts.as ?? 'json';
@@ -153,19 +192,22 @@ export function fetchCached<T = unknown>(url: string, opts: FetchCachedOpts = {}
   if (!flight) {
     const ctl = new AbortController();
     const f: Flight = { ctl, subs: 0, promise: Promise.resolve() };
+    // Total-time cap: aborts everything in this call with a readable reason (also stops a hung body read).
+    const cap = setTimeout(() => ctl.abort(new Error(`${hostLabel(abs.hostname)} took too long to respond. Try again later.`)), TOTAL_CAP_MS);
     f.promise = (async () => {
       const hit = await cacheGet(key);
       if (hit && Date.now() - hit.at < ttl) return hit.data;
       const res = await request(abs.href, abs.hostname, opts, ctl.signal);
       let data: unknown;
       try {
-        data = as === 'json' ? await res.json() : as === 'text' ? await res.text() : await res.arrayBuffer();
+        data = await raced(as === 'json' ? res.json() : as === 'text' ? res.text() : res.arrayBuffer(), ctl.signal);
       } catch {
+        if (ctl.signal.aborted) throw abortReason(ctl.signal);
         throw new Error(`${hostLabel(abs.hostname)} sent a response that could not be read.`);
       }
       await cachePut(key, { at: Date.now(), data });
       return data;
-    })().finally(() => { if (flights.get(key) === f) flights.delete(key); });
+    })().finally(() => { clearTimeout(cap); if (flights.get(key) === f) flights.delete(key); });
     f.promise.catch(() => { /* surfaced to subscribers below */ });
     flights.set(key, f);
     flight = f;

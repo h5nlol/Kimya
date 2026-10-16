@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ExternalLink } from 'lucide-react';
+import { AlertTriangle, ExternalLink } from 'lucide-react';
 import type { Doc } from '../types';
 import { getRDKit } from '../chem/rdkit';
 import { isModelLoaded, MEASURED, predictTargets } from '../targets/predict';
@@ -106,7 +106,15 @@ export function TargetsPanel({ doc }: { doc: Doc }) {
           {simStale && <span className="adme-stale" role="status">Out of date — Search again</span>}
         </div>
         {empty && !sim && <p className="props-note">Draw a structure, then press the button.</p>}
-        {simErr && <p className="props-error" role="alert">{simErr}</p>}
+        {simErr && (
+          <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <p className="props-note" style={{ margin: 0 }}>
+              <AlertTriangle size={16} aria-hidden style={{ color: 'var(--danger)', verticalAlign: 'text-bottom', marginRight: 6 }} />
+              {simErr}
+            </p>
+            <button type="button" className="btn-text" disabled={busy !== null} onClick={similar}>Try again</button>
+          </div>
+        )}
         {sim && (
           <div className={simStale ? 'stale' : undefined}>
             <h3>Known targets of similar compounds</h3>

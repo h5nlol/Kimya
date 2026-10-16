@@ -3,7 +3,7 @@ import fixture from './fixtures/entries.json';
 
 vi.mock('../net/fetchCached', () => ({ fetchCached: vi.fn() }));
 import { fetchCached } from '../net/fetchCached';
-import { IGNORED_LIGANDS, details, fetchStructure, isPdbId, search, structureUrls, toRow } from './rcsb';
+import { IGNORED_LIGANDS, details, fetchLigandSmiles, fetchStructure, isPdbId, search, structureUrls, toRow } from './rcsb';
 import type { GqlEntry } from './rcsb';
 
 const mocked = vi.mocked(fetchCached);
@@ -11,19 +11,26 @@ const entries = fixture.data.entries as GqlEntry[];
 
 beforeEach(() => mocked.mockReset());
 
-describe('toRow (GraphQL entry to list row)', () => {
-  it('maps 1HSG: title, organism, resolution, method, drug ligand only', () => {
+describe('toRow (GraphQL entry to list row & info card)', () => {
+  it('maps 1HSG: title, organism, resolution, method, depositDate, polymers, drug ligand with formula', () => {
     const r = toRow(entries[0]!);
     expect(r.id).toBe('1HSG');
     expect(r.title).toMatch(/^CRYSTAL STRUCTURE AT 1.9/);
     expect(r.organisms).toEqual(['Human immunodeficiency virus 1']);
     expect(r.resolution).toBe(2.0);
     expect(r.method).toBe('X-ray');
+    expect(r.depositDate).toBe('1995-03-31');
+    expect(r.polymers).toEqual([{ description: 'HIV-1 PROTEASE', chains: ['A', 'B'], length: 99 }]);
     expect(r.ligands.map((l) => l.id)).toEqual(['MK1']); // SO4 is buffer
+    expect(r.ligands[0]?.formula).toBe('C36 H47 N5 O4');
   });
   it('dedupes organisms and ligands, drops ignored buffer components', () => {
     const r = toRow(entries[1]!);
     expect(r.organisms).toEqual(['Homo sapiens']);
+    expect(r.polymers).toEqual([
+      { description: 'HEMOGLOBIN (DEOXY) (ALPHA CHAIN)', chains: ['A', 'C'], length: 141 },
+      { description: 'HEMOGLOBIN (DEOXY) (BETA CHAIN)', chains: ['B', 'D'], length: 146 },
+    ]);
     expect(r.ligands).toEqual([{ id: 'HEM', name: 'PROTOPORPHYRIN IX CONTAINING FE' }]);
   });
   it('handles apo / NMR entries (null ligands, resolution, organism)', () => {
@@ -32,6 +39,20 @@ describe('toRow (GraphQL entry to list row)', () => {
     expect(r.resolution).toBeNull();
     expect(r.organisms).toEqual([]);
     expect(r.method).toBe('NMR');
+    expect(r.depositDate).toBeNull();
+  });
+  it('maps 4LHF: title, organism, resolution, method, depositDate, polymer entity (chain A, 91 aa)', () => {
+    const r = toRow(entries[3]!);
+    expect(r).toEqual({
+      id: '4LHF',
+      title: 'Crystal structure of a DNA binding protein from phage P2',
+      organisms: ['Peduovirus P2'],
+      resolution: 2.401,
+      method: 'X-ray',
+      depositDate: '2013-07-01',
+      polymers: [{ description: 'Regulatory protein cox', chains: ['A'], length: 91 }],
+      ligands: [],
+    });
   });
   it('keeps the ignore list to waters, ions and crystallisation additives', () => {
     for (const id of ['HOH', 'NA', 'CL', 'SO4', 'GOL', 'EDO']) expect(IGNORED_LIGANDS.has(id)).toBe(true);
@@ -42,19 +63,38 @@ describe('toRow (GraphQL entry to list row)', () => {
 describe('details', () => {
   it('uses ONE GraphQL POST, keeps input order, drops null (obsolete) entries', async () => {
     mocked.mockResolvedValueOnce(fixture);
-    const rows = await details(['2L3Y', '1HSG', '9ZZZ']);
+    const rows = await details(['4LHF', '2L3Y', '1HSG', '9ZZZ']);
     expect(mocked).toHaveBeenCalledTimes(1);
     const [url, opts] = mocked.mock.calls[0]!;
     expect(url).toBe('https://data.rcsb.org/graphql');
     expect(opts).toMatchObject({ method: 'POST', ttlDays: 7 });
-    expect(JSON.parse(opts!.body!).variables.ids).toEqual(['2L3Y', '1HSG', '9ZZZ']);
-    expect(rows.map((r) => r.id)).toEqual(['2L3Y', '1HSG']);
+    expect(JSON.parse(opts!.body!).variables.ids).toEqual(['4LHF', '2L3Y', '1HSG', '9ZZZ']);
+    expect(rows.map((r) => r.id)).toEqual(['4LHF', '2L3Y', '1HSG']);
   });
   it('makes no call for an empty id list; surfaces GraphQL errors', async () => {
     expect(await details([])).toEqual([]);
     expect(mocked).not.toHaveBeenCalled();
     mocked.mockResolvedValueOnce({ errors: [{ message: 'boom' }] });
     await expect(details(['1HSG'])).rejects.toThrow('boom');
+  });
+});
+
+describe('fetchLigandSmiles', () => {
+  it('fetches chem_comp SMILES via fetchCached and caches for 7 days', async () => {
+    mocked.mockResolvedValueOnce({
+      rcsb_chem_comp_descriptor: {
+        SMILES: 'CC(C)(C)NC(=O)C1CN(CCN1CC(CC(Cc2ccccc2)C(=O)NC3c4ccccc4CC3O)O)Cc5cccnc5',
+      },
+    });
+    const smi = await fetchLigandSmiles('mk1');
+    expect(smi).toContain('CC(C)(C)NC(=O)');
+    expect(mocked).toHaveBeenCalledWith('https://data.rcsb.org/rest/v1/core/chemcomp/MK1', expect.objectContaining({ ttlDays: 7, as: 'json' }));
+  });
+  it('falls back to pdbx_chem_comp_descriptor when rcsb_chem_comp_descriptor is absent', async () => {
+    mocked.mockResolvedValueOnce({
+      pdbx_chem_comp_descriptor: [{ type: 'SMILES_CANONICAL', descriptor: 'c1ccccc1' }],
+    });
+    expect(await fetchLigandSmiles('BEN')).toBe('c1ccccc1');
   });
 });
 

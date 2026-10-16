@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react';
-import { MousePointer2, PenLine, Plus, Minus } from 'lucide-react';
+import { MousePointer2, PenLine, Plus, Minus, Type } from 'lucide-react';
 import { ChainIcon, UpStereo, DownStereo, UndefinedStereo } from './StereoIcons';
 import type { Tool } from '../types';
 
@@ -13,6 +13,8 @@ export const TOOLS: ToolDef[] = [
     hint: 'Click to place an atom, drag from an atom to draw a bond, click a bond to change its order.' },
   { id: 'chain', name: 'Draw Chains', icon: ChainIcon,
     hint: 'Drag to draw a chain; the count shows atoms' },
+  { id: 'text', name: 'Text', icon: Type, shortcut: 'T',
+    hint: 'Click to add a text box, or click an existing text box to edit it. Esc finishes.' },
   { id: 'stereoUp', name: 'Up Stereo Bonds', icon: UpStereo,
     hint: 'Click a bond to make it a wedge. Click again to flip direction.' },
   { id: 'stereoDown', name: 'Down Stereo Bonds', icon: DownStereo,
@@ -26,8 +28,8 @@ export const TOOLS: ToolDef[] = [
 export const toolDef = (id: Tool): ToolDef => TOOLS.find((t) => t.id === id) ?? TOOLS[0];
 
 /** Tools before / after the first divider on the desktop toolbar. */
-export const MODE_TOOLS = TOOLS.slice(0, 3);
-export const EDIT_TOOLS = TOOLS.slice(3);
+export const MODE_TOOLS = TOOLS.slice(0, 4);
+export const EDIT_TOOLS = TOOLS.slice(4);
 
 export const ATOM_BAR = ['C', 'H', 'N', 'O', 'S', 'P', 'F', 'Cl', 'Br', 'I'];
 

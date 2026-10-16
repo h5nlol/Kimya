@@ -3,6 +3,8 @@ import { Loader2 } from 'lucide-react';
 import type { StructureFile } from './rcsb';
 import type { CanvasTheme, Scene, SiteLigand, Viewer } from './molstar';
 
+export type FocusReq = { compId: string; name?: string; seq?: number };
+
 type Props = {
   file: StructureFile | null;
   cartoon: boolean;
@@ -14,6 +16,12 @@ type Props = {
   siteKey: string | null;
   /** Bumped by "Whole protein": reset the camera. */
   resetKey: number;
+  /** Whether Mol*'s top sequence panel is visible. */
+  seqOpen: boolean;
+  /** Whether Mol*'s right components / structure-tools panel is visible. */
+  compOpen: boolean;
+  /** Triggered when a ligand row in the Info Card is clicked to focus in 3D. */
+  focusReq: FocusReq | null;
   onLigands: (l: SiteLigand[]) => void;
   /** Residue labels (e.g. "ASP 25") of the shown binding site; [] when none. */
   onSite: (residues: string[]) => void;
@@ -44,11 +52,11 @@ function canvasTheme(): CanvasTheme {
   }
 }
 
-/** Mol* canvas in our own chrome. Mol* itself (≈ MBs) is a separate chunk fetched only when this mounts. */
+/** Mol* PluginUI inside our Protein stage. Mol* itself (≈ MBs) is a separate chunk fetched only when this mounts. */
 export function ProteinViewer(props: Props) {
-  const { file } = props;
+  const { file, seqOpen, compOpen, focusReq } = props;
   const wrap = useRef<HTMLDivElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const host = useRef<HTMLDivElement>(null);
   const [viewer, setViewer] = useState<Viewer | null>(null);
   const [scene, setScene] = useState<Scene | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -65,9 +73,10 @@ export function ProteinViewer(props: Props) {
     (async () => {
       try {
         const m = await import('./molstar');
-        if (dead || !wrap.current || !canvas.current) return;
-        const created = await m.createViewer(canvas.current, wrap.current, canvasTheme());
+        if (dead || !host.current) return;
+        const created = await m.createViewer(host.current, canvasTheme());
         if (dead) { created.dispose(); return; }
+        created.setRegions(latest.current.seqOpen, latest.current.compOpen);
         v = created;
         setViewer(created);
       } catch (e) {
@@ -77,7 +86,13 @@ export function ProteinViewer(props: Props) {
     return () => { dead = true; v?.dispose(); };
   }, []);
 
-  // Background follows the theme (data-theme attribute or OS scheme).
+  // Sync top (sequence) and right (components tree) regions.
+  useEffect(() => {
+    if (!viewer) return;
+    viewer.setRegions(seqOpen, compOpen);
+  }, [viewer, seqOpen, compOpen]);
+
+  // Background + skin follow the theme (data-theme attribute or OS scheme).
   useEffect(() => {
     if (!viewer) return;
     const apply = () => viewer.setTheme(canvasTheme());
@@ -145,7 +160,15 @@ export function ProteinViewer(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.resetKey]);
 
-  // Keep the GL buffer in step with the pane size (split drag, phone rotation).
+  // Focus a ligand in 3D when clicked in the Info Card.
+  useEffect(() => {
+    if (!scene || !focusReq) return;
+    queue.current = queue.current.then(() => {
+      try { scene.focusLigand(focusReq.compId, focusReq.name); } catch { /* ignore */ }
+    });
+  }, [scene, focusReq]);
+
+  // Keep the GL buffer in step with the pane size (split drag, maximize toggle, phone rotation).
   useEffect(() => {
     if (!viewer || !wrap.current) return;
     const ro = new ResizeObserver(() => viewer.resize());
@@ -155,7 +178,7 @@ export function ProteinViewer(props: Props) {
 
   return (
     <div ref={wrap} className="protein-view" aria-label="Protein 3D view">
-      <canvas ref={canvas} className="protein-canvas" />
+      <div ref={host} className="protein-host" />
       {(busy || msg) && (
         <div className="pane3d-note">
           {msg ? <span className="pane3d-err">{msg}</span> : <span className="muted pane3d-wait"><Loader2 size={16} aria-hidden />{viewer ? 'Loading structure…' : 'Loading 3D engine…'}</span>}

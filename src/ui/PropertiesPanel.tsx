@@ -1,4 +1,5 @@
 import { AtomSection } from './AtomSection';
+import { TextSection } from './TextSection';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { Dispatch, KeyboardEvent, ReactNode } from 'react';
 import { Check, Copy, X } from 'lucide-react';
@@ -178,6 +179,7 @@ export function PanelTabs({ state, analysis, dispatch, trailing }: { state: AppS
       </div>
       <div id="ppanel-props" role="tabpanel" aria-labelledby="ptab-props" className="ppanel" hidden={tab !== 'props'}>
         <AtomSection state={state} dispatch={dispatch} />
+        <TextSection state={state} dispatch={dispatch} />
         <PropertiesBody doc={doc} analysis={analysis} />
       </div>
       <div id="ppanel-adme" role="tabpanel" aria-labelledby="ptab-adme" className="ppanel" hidden={tab !== 'adme'}>

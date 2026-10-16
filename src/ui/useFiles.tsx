@@ -1,21 +1,23 @@
 // Document state + File menu logic: name/dirty, autosave + restore, save/open/new, import/export, copy, drag-and-drop.
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, Dispatch, DragEvent, ReactNode } from 'react';
+import { PX_PER_UNIT } from '../types';
 import type { Action, Analysis, AppState, Doc, SavedDoc } from '../types';
 import { emptyDoc } from '../chem/model';
 import { docToSmiles } from '../chem/ops';
-import { download, readStructureFile, toMolfile, toPNG, toSVG } from '../io/export';
+import { download, isImageFile, readStructureFile, toMolfile, toPNG, toSVG } from '../io/export';
 import { listDocs, loadCurrent, saveCurrent, saveDoc } from '../io/store';
 import { DiscardDialog, MessageDialog, OpenDialog, PngDialog, SaveAsDialog } from './FileDialogs';
 import type { PngBg } from './FileDialogs';
-import { insertDoc } from './structure';
+import { extractClipboardImage, insertDoc, insertImageObject } from './structure';
+import { liveView } from '../sketcher/Canvas';
 import type { MenuCtx } from './menus';
 
 type Meta = { id: string | null; name: string; saved: Doc | null }; // saved = the doc as last saved / opened (null = never)
 type Dlg = null | { k: 'open' } | { k: 'saveAs' } | { k: 'png' } | { k: 'discard'; then: () => void } | { k: 'msg'; title: string; text: string };
 
 const uuid = () => crypto.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2);
-const isDirty = (m: Meta, doc: Doc) => (m.saved ? doc !== m.saved : doc.atoms.length > 0);
+const isDirty = (m: Meta, doc: Doc) => (m.saved ? doc !== m.saved : doc.atoms.length > 0 || (doc.objects?.length ?? 0) > 0);
 const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
 const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : String(e));
 
@@ -34,6 +36,7 @@ export function useFiles(state: AppState, dispatch: Dispatch<Action>, analysis: 
   const [dragging, setDragging] = useState(false);
   const depth = useRef(0);
   const input = useRef<HTMLInputElement>(null);
+  const picInput = useRef<HTMLInputElement>(null);
   const flashTimer = useRef(0);
 
   const dirty = isDirty(meta, state.doc);
@@ -52,7 +55,7 @@ export function useFiles(state: AppState, dispatch: Dispatch<Action>, analysis: 
     let alive = true;
     (async () => {
       const cur = await loadCurrent();
-      if (!alive || !cur || live.current.doc.atoms.length || live.current.past.length) return;
+      if (!alive || !cur || live.current.doc.atoms.length || (live.current.doc.objects?.length ?? 0) > 0 || live.current.past.length) return;
       let saved: Doc | null = null;
       if (cur.id) {
         try {
@@ -76,13 +79,30 @@ export function useFiles(state: AppState, dispatch: Dispatch<Action>, analysis: 
     return () => window.clearTimeout(t);
   }, [ready, state.doc, meta.id, meta.name]);
 
-  // A file dropped outside the canvas must not navigate the page away.
+  // A file dropped outside the canvas must not navigate the page away; clipboard image items take priority in paste.
   useEffect(() => {
     const stop = (e: globalThis.DragEvent) => { if (Array.from(e.dataTransfer?.types ?? []).includes('Files')) e.preventDefault(); };
+    const onPaste = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      if (document.querySelector('[role="dialog"], [role="menu"]')) return;
+      const imgFile = extractClipboardImage(e.clipboardData);
+      if (!imgFile) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      void insertImageObject(() => live.current, dispatch, imgFile).then((res) => {
+        if (res?.warn) say(res.warn);
+      });
+    };
     window.addEventListener('dragover', stop);
     window.addEventListener('drop', stop);
-    return () => { window.removeEventListener('dragover', stop); window.removeEventListener('drop', stop); };
-  }, []);
+    window.addEventListener('paste', onPaste, true);
+    return () => {
+      window.removeEventListener('dragover', stop);
+      window.removeEventListener('drop', stop);
+      window.removeEventListener('paste', onPaste, true);
+    };
+  }, [dispatch]);
 
   const guard = (then: () => void) => {
     if (isDirty(metaRef.current, live.current.doc)) setDlg({ k: 'discard', then });
@@ -100,7 +120,17 @@ export function useFiles(state: AppState, dispatch: Dispatch<Action>, analysis: 
   };
   const baseName = () => metaRef.current.name.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'Untitled';
 
-  const readFile = async (file: File) => {
+  const readPicture = async (file: File, at?: { x: number; y: number }) => {
+    const res = await insertImageObject(() => live.current, dispatch, file, at);
+    if (!res) msg(`Couldn't insert ${file.name}`, "Couldn't read this file as an image");
+    else if (res.warn) say(res.warn);
+  };
+
+  const readFile = async (file: File, at?: { x: number; y: number }) => {
+    if (isImageFile(file)) {
+      await readPicture(file, at);
+      return;
+    }
     try {
       const doc = await readStructureFile(file);
       if (!doc.atoms.length) throw new Error('The file contains no atoms.');
@@ -152,8 +182,9 @@ export function useFiles(state: AppState, dispatch: Dispatch<Action>, analysis: 
     save,
     saveAs: () => setDlg({ k: 'saveAs' }),
     importFile: () => input.current?.click(),
+    insertPicture: () => picInput.current?.click(),
     exportAs, copyText, copyImage,
-    canNew: meta.id !== null || state.doc.atoms.length > 0,
+    canNew: meta.id !== null || state.doc.atoms.length > 0 || (state.doc.objects?.length ?? 0) > 0,
   };
 
   const close = () => setDlg(null);
@@ -163,6 +194,10 @@ export function useFiles(state: AppState, dispatch: Dispatch<Action>, analysis: 
       <input
         ref={input} type="file" accept=".mol,.sdf,.smi,.smiles,.txt" hidden aria-hidden tabIndex={-1}
         onChange={(e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void readFile(f); }}
+      />
+      <input
+        ref={picInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.png,.jpg,.jpeg,.webp,.gif,.svg" hidden aria-hidden tabIndex={-1}
+        onChange={(e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void readPicture(f); }}
       />
       {dlg?.k === 'open' && <OpenDialog onOpen={openSaved} onClose={close} phone={phone} />}
       {dlg?.k === 'saveAs' && <SaveAsDialog name={meta.name} onSave={(n) => persist(uuid(), n)} onClose={close} phone={phone} />}
@@ -184,7 +219,15 @@ export function useFiles(state: AppState, dispatch: Dispatch<Action>, analysis: 
       depth.current = 0;
       setDragging(false);
       const f = e.dataTransfer.files[0];
-      if (f) void readFile(f);
+      if (!f) return;
+      let at: { x: number; y: number } | undefined;
+      const r = document.querySelector('svg[data-canvas]')?.getBoundingClientRect();
+      if (r && r.width && r.height) {
+        const v = liveView.get?.() ?? live.current.view;
+        const k = PX_PER_UNIT * v.zoom;
+        at = { x: (e.clientX - r.left - v.x) / k, y: (e.clientY - r.top - v.y) / k };
+      }
+      void readFile(f, at);
     },
   };
 

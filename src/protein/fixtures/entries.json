@@ -5,23 +5,37 @@
         "rcsb_id": "1HSG",
         "struct": { "title": "CRYSTAL STRUCTURE AT 1.9 ANGSTROMS RESOLUTION OF HUMAN IMMUNODEFICIENCY VIRUS (HIV-1) PROTEASE COMPLEXED WITH L-735,524" },
         "exptl": [{ "method": "X-RAY DIFFRACTION" }],
+        "rcsb_accession_info": { "deposit_date": "1995-03-31T00:00:00Z" },
         "rcsb_entry_info": { "resolution_combined": [2.0], "experimental_method": "X-ray" },
         "polymer_entities": [
-          { "rcsb_entity_source_organism": [{ "ncbi_scientific_name": "Human immunodeficiency virus 1" }] }
+          {
+            "rcsb_polymer_entity": { "pdbx_description": "HIV-1 PROTEASE" },
+            "entity_poly": { "pdbx_strand_id": "A,B", "rcsb_sample_sequence_length": 99 },
+            "rcsb_entity_source_organism": [{ "ncbi_scientific_name": "Human immunodeficiency virus 1" }]
+          }
         ],
         "nonpolymer_entities": [
-          { "nonpolymer_comp": { "chem_comp": { "id": "MK1", "name": "N-[2(R)-HYDROXY-1(S)-INDANYL]-5-[(2(S)-TERTIARY BUTYLAMINOCARBONYL)-4(3-PYRIDYLMETHYL)PIPERAZINO]-4(S)-HYDROXY-2(R)-PHENYLMETHYLPENTANAMIDE" } } },
-          { "nonpolymer_comp": { "chem_comp": { "id": "SO4", "name": "SULFATE ION" } } }
+          { "nonpolymer_comp": { "chem_comp": { "id": "MK1", "name": "N-[2(R)-HYDROXY-1(S)-INDANYL]-5-[(2(S)-TERTIARY BUTYLAMINOCARBONYL)-4(3-PYRIDYLMETHYL)PIPERAZINO]-4(S)-HYDROXY-2(R)-PHENYLMETHYLPENTANAMIDE", "formula": "C36 H47 N5 O4" } } },
+          { "nonpolymer_comp": { "chem_comp": { "id": "SO4", "name": "SULFATE ION", "formula": "O4 S" } } }
         ]
       },
       {
         "rcsb_id": "4HHB",
         "struct": { "title": "THE CRYSTAL STRUCTURE OF HUMAN DEOXYHAEMOGLOBIN AT 1.74 ANGSTROMS RESOLUTION" },
         "exptl": [{ "method": "X-RAY DIFFRACTION" }],
+        "rcsb_accession_info": { "deposit_date": "1984-03-07T00:00:00Z" },
         "rcsb_entry_info": { "resolution_combined": [1.74], "experimental_method": "X-ray" },
         "polymer_entities": [
-          { "rcsb_entity_source_organism": [{ "ncbi_scientific_name": "Homo sapiens" }] },
-          { "rcsb_entity_source_organism": [{ "ncbi_scientific_name": "Homo sapiens" }] }
+          {
+            "rcsb_polymer_entity": { "pdbx_description": "HEMOGLOBIN (DEOXY) (ALPHA CHAIN)" },
+            "entity_poly": { "pdbx_strand_id": "A,C", "rcsb_sample_sequence_length": 141 },
+            "rcsb_entity_source_organism": [{ "ncbi_scientific_name": "Homo sapiens" }]
+          },
+          {
+            "rcsb_polymer_entity": { "pdbx_description": "HEMOGLOBIN (DEOXY) (BETA CHAIN)" },
+            "entity_poly": { "pdbx_strand_id": "B,D", "rcsb_sample_sequence_length": 146 },
+            "rcsb_entity_source_organism": [{ "ncbi_scientific_name": "Homo sapiens" }]
+          }
         ],
         "nonpolymer_entities": [
           { "nonpolymer_comp": { "chem_comp": { "id": "HEM", "name": "PROTOPORPHYRIN IX CONTAINING FE" } } },
@@ -33,8 +47,24 @@
         "rcsb_id": "2L3Y",
         "struct": { "title": "Solution NMR structure of an apo protein" },
         "exptl": [{ "method": "SOLUTION NMR" }],
+        "rcsb_accession_info": null,
         "rcsb_entry_info": { "resolution_combined": null, "experimental_method": "NMR" },
         "polymer_entities": [{ "rcsb_entity_source_organism": null }],
+        "nonpolymer_entities": null
+      },
+      {
+        "rcsb_id": "4LHF",
+        "struct": { "title": "Crystal structure of a DNA binding protein from phage P2" },
+        "exptl": [{ "method": "X-RAY DIFFRACTION" }],
+        "rcsb_accession_info": { "deposit_date": "2013-07-01T00:00:00Z" },
+        "rcsb_entry_info": { "resolution_combined": [2.401], "experimental_method": "X-ray" },
+        "polymer_entities": [
+          {
+            "rcsb_polymer_entity": { "pdbx_description": "Regulatory protein cox" },
+            "entity_poly": { "pdbx_strand_id": "A", "rcsb_sample_sequence_length": 91 },
+            "rcsb_entity_source_organism": [{ "ncbi_scientific_name": "Peduovirus P2" }]
+          }
+        ],
         "nonpolymer_entities": null
       },
       null

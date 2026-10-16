@@ -1,14 +1,20 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ChevronLeft, ChevronRight, Loader2, Search, X } from 'lucide-react';
-import { PAGE_SIZE, details, fetchStructure, search } from './rcsb';
+import { ChevronLeft, ChevronRight, Info, Loader2, Search, X } from 'lucide-react';
+import { PAGE_SIZE, details, fetchLigandSmiles, fetchStructure, search } from './rcsb';
 import type { EntryRow, StructureFile } from './rcsb';
 import type { SiteLigand } from './molstar';
+import type { FocusReq } from './ProteinViewer';
+import { ProteinInfoCard } from './ProteinInfoCard';
 
 // Thin wrapper only; the Mol* chunk itself is imported inside ProteinViewer when it first mounts.
 const ProteinViewer = lazy(() => import('./ProteinViewer').then((m) => ({ default: m.ProteinViewer })));
 
-type Props = { phone: boolean; active: boolean };
+type Props = {
+  phone: boolean;
+  active: boolean;
+  onLoaded?: (id: string) => void;
+};
 type Results = { query: string; page: number; total: number; rows: EntryRow[] };
 type Loaded = { id: string; file: StructureFile };
 
@@ -20,16 +26,46 @@ function Meta({ r }: { r: EntryRow }) {
   return <span className="prot-meta">{parts.join(' · ')}</span>;
 }
 
-/** Protein tab of the 3D pane: RCSB search list (left column / phone sheet) + Mol* viewer + our own controls. */
-export function ProteinPanel({ phone, active }: Props) {
+/** Inserts a SMILES string into the 2D canvas via the app's paste event pipeline. */
+function insertSmilesInto2D(smiles: string): boolean {
+  if (typeof window === 'undefined') return false;
+  let ev: ClipboardEvent;
+  try {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', smiles);
+    ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+  } catch {
+    ev = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+  }
+  if (!ev.clipboardData) {
+    Object.defineProperty(ev, 'clipboardData', {
+      value: {
+        getData: (t: string) => (t === 'text/plain' ? smiles : ''),
+        items: [],
+        files: [],
+      },
+    });
+  }
+  return window.dispatchEvent(ev);
+}
+
+/** Protein tab of the 3D pane: RCSB search list (left column / phone sheet) + Mol* viewer + Info card + our own controls. */
+export function ProteinPanel({ phone, active, onLoaded }: Props) {
   const [text, setText] = useState('');
   const [results, setResults] = useState<Results | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchErr, setSearchErr] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [entryRow, setEntryRow] = useState<EntryRow | null>(null);
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(true);
+  const [infoOpen, setInfoOpen] = useState(true);
+  const [seqOpen, setSeqOpen] = useState(true);
+  const [compOpen, setCompOpen] = useState(!phone);
+  const [focusReq, setFocusReq] = useState<FocusReq | null>(null);
+  const [drawingId, setDrawingId] = useState<string | null>(null);
+  const [drawErr, setDrawErr] = useState<string | null>(null);
   const [cartoon, setCartoon] = useState(true);
   const [surface, setSurface] = useState(false);
   const [ligand, setLigand] = useState(true);
@@ -74,7 +110,22 @@ export function ProteinPanel({ phone, active }: Props) {
       setLoaded({ id, file });
       setLigands([]); setLigKey(null); setSite(false); setSiteRes([]);
       setListOpen(false); // the viewer gets the whole pane; the Search button brings the list back
+      setInfoOpen(true);
+      setSeqOpen(true);
+      setCompOpen(!phone);
       bar.current?.scrollTo({ left: 0 });
+
+      // Fetch or look up EntryRow details for Info Card
+      const found = results?.rows.find((r) => r.id.toUpperCase() === id.toUpperCase());
+      if (found) {
+        setEntryRow(found);
+      } else {
+        void details([id]).then((rows) => {
+          if (rows[0]) setEntryRow(rows[0]);
+        }).catch(() => { /* keep null */ });
+      }
+
+      onLoaded?.(id);
     } catch (e) {
       setLoadErr(`Could not load ${id}: ${errMsg(e)}`);
     } finally {
@@ -83,6 +134,23 @@ export function ProteinPanel({ phone, active }: Props) {
   };
 
   const onLigands = useCallback((l: SiteLigand[]) => { setLigands(l); setLigKey(l[0]?.key ?? null); }, []);
+
+  const onFocusLigand = useCallback((compId: string, name?: string) => {
+    setFocusReq({ compId, name });
+  }, []);
+
+  const onDraw2D = useCallback(async (compId: string) => {
+    setDrawingId(compId);
+    setDrawErr(null);
+    try {
+      const smiles = await fetchLigandSmiles(compId);
+      insertSmilesInto2D(smiles);
+    } catch (e) {
+      setDrawErr(`Failed to draw ligand ${compId}: ${errMsg(e)}`);
+    } finally {
+      setDrawingId(null);
+    }
+  }, []);
 
   const pages = results ? Math.max(1, Math.ceil(results.total / PAGE_SIZE)) : 1;
   const ligLabel = (l: SiteLigand) => (ligands.filter((x) => x.comp === l.comp).length > 1 ? `${l.comp} · chain ${l.chain} ${l.seq}` : l.comp);
@@ -146,6 +214,13 @@ export function ProteinPanel({ phone, active }: Props) {
     <div className="prot" hidden={!active}>
       <div ref={bar} className="prot-bar" role="toolbar" aria-label="Protein display">
         <button type="button" className="btn" aria-pressed={phone ? undefined : listOpen} onClick={() => setListOpen((v) => !v)}><Search size={16} aria-hidden />Search</button>
+        {loaded && (
+          <>
+            <button type="button" className="btn" aria-pressed={infoOpen} onClick={() => setInfoOpen((v) => !v)} title="Toggle entry info card"><Info size={16} aria-hidden />Info</button>
+            <button type="button" className="btn" aria-pressed={seqOpen} onClick={() => setSeqOpen((v) => !v)} title="Toggle sequence panel">Sequence</button>
+            <button type="button" className="btn" aria-pressed={compOpen} onClick={() => setCompOpen((v) => !v)} title="Toggle components / structure tree">Components</button>
+          </>
+        )}
         <button type="button" className="btn" aria-pressed={cartoon} onClick={() => setCartoon((v) => !v)}>Cartoon</button>
         <button type="button" className="btn" aria-pressed={surface} onClick={() => setSurface((v) => !v)}>Surface</button>
         <button type="button" className="btn" aria-pressed={ligand} onClick={() => setLigand((v) => !v)}>Ligand</button>
@@ -168,10 +243,36 @@ export function ProteinPanel({ phone, active }: Props) {
         <div className="prot-stage">
           {loaded ? (
             <Suspense fallback={<div className="pane3d-note"><span className="muted pane3d-wait"><Loader2 size={16} aria-hidden />Loading 3D engine…</span></div>}>
-              {active && <ProteinViewer file={loaded.file} cartoon={cartoon} surface={surface} ligand={ligand} labels={labels} siteKey={siteKey} resetKey={resetKey} onLigands={onLigands} onSite={setSiteRes} />}
+              {active && (
+                <ProteinViewer
+                  file={loaded.file}
+                  cartoon={cartoon}
+                  surface={surface}
+                  ligand={ligand}
+                  labels={labels}
+                  siteKey={siteKey}
+                  resetKey={resetKey}
+                  seqOpen={seqOpen}
+                  compOpen={compOpen}
+                  focusReq={focusReq}
+                  onLigands={onLigands}
+                  onSite={setSiteRes}
+                />
+              )}
             </Suspense>
           ) : (
             <div className="pane3d-note"><span className="muted">{phone ? 'Tap Search to find a protein.' : 'Pick a structure from the list to view it here.'}</span></div>
+          )}
+          {loaded && infoOpen && entryRow && (
+            <ProteinInfoCard
+              row={entryRow}
+              phone={phone}
+              onClose={() => setInfoOpen(false)}
+              onFocusLigand={onFocusLigand}
+              onDraw2D={onDraw2D}
+              drawingId={drawingId}
+              drawErr={drawErr}
+            />
           )}
         </div>
       </div>

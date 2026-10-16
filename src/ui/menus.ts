@@ -1,6 +1,7 @@
 import type { Dispatch } from 'react';
 import type { Action, Analysis, AppState, ColorScheme, Doc } from '../types';
 import { SCHEMES } from '../chem/colors';
+import { bringToFront, sendToBack } from '../chem/model';
 import { addExplicitHs, removeExplicitHs } from '../chem/ops';
 import { deleteAction } from './keys';
 import { cleanAction, copyAction, fitView } from './structure';
@@ -37,6 +38,7 @@ export type MenuCtx = {
   open3D: () => void;
   file: {
     newDoc: () => void; open: () => void; save: () => void; saveAs: () => void; importFile: () => void;
+    insertPicture?: () => void;
     exportAs: (kind: 'mol' | 'smi' | 'png' | 'svg') => void;
     copyText: (kind: 'smiles' | 'inchi') => void; copyImage: () => void;
     canNew: boolean;
@@ -47,8 +49,10 @@ const sep: MenuItem = { label: '', separator: true };
 
 export function buildMenus(c: MenuCtx): Menu[] {
   const { state, dispatch } = c;
-  const hasSel = state.selection.atoms.length + state.selection.bonds.length > 0;
+  const objSel = state.selection.objects ?? [];
+  const hasSel = state.selection.atoms.length + state.selection.bonds.length + objSel.length > 0;
   const hasAny = state.doc.atoms.length > 0;
+  const hasContent = hasAny || (state.doc.objects?.length ?? 0) > 0;
   const commitIfChanged = (doc: Doc) => { if (doc !== state.doc) dispatch({ type: 'commit', doc }); };
   const themeItem = (label: string, t: Theme): MenuItem => ({ label, checked: c.theme === t, onSelect: () => c.setTheme(t) });
   return [
@@ -63,8 +67,8 @@ export function buildMenus(c: MenuCtx): Menu[] {
       { label: 'Export', items: [
         { label: 'MDL Molfile (.mol)', disabled: !hasAny, onSelect: () => c.file.exportAs('mol') },
         { label: 'SMILES (.smi)', disabled: !hasAny, onSelect: () => c.file.exportAs('smi') },
-        { label: 'PNG Image (.png)', disabled: !hasAny, onSelect: () => c.file.exportAs('png') },
-        { label: 'SVG Image (.svg)', disabled: !hasAny, onSelect: () => c.file.exportAs('svg') },
+        { label: 'PNG Image (.png)', disabled: !hasContent, onSelect: () => c.file.exportAs('png') },
+        { label: 'SVG Image (.svg)', disabled: !hasContent, onSelect: () => c.file.exportAs('svg') },
       ] },
     ] },
     { label: 'Edit', items: [
@@ -76,16 +80,22 @@ export function buildMenus(c: MenuCtx): Menu[] {
       { label: 'Paste', shortcut: 'Ctrl+V', disabled: !state.clipboard, onSelect: () => dispatch({ type: 'paste' }) },
       { label: 'Delete', shortcut: 'Del', disabled: !hasSel && !state.hover, onSelect: () => deleteAction(state, dispatch) },
       sep,
+      { label: 'Bring to Front', disabled: !objSel.length, onSelect: () => commitIfChanged(bringToFront(state.doc, objSel)) },
+      { label: 'Send to Back', disabled: !objSel.length, onSelect: () => commitIfChanged(sendToBack(state.doc, objSel)) },
+      sep,
       { label: 'Copy as SMILES', disabled: !c.analysis?.props, onSelect: () => c.file.copyText('smiles') },
       { label: 'Copy as InChI', disabled: !c.analysis?.props?.inchi, onSelect: () => c.file.copyText('inchi') },
-      { label: 'Copy Image', disabled: !hasAny, onSelect: c.file.copyImage },
+      { label: 'Copy Image', disabled: !hasContent, onSelect: c.file.copyImage },
       sep,
-      { label: 'Select All', shortcut: 'Ctrl+A', disabled: !hasAny, onSelect: () => dispatch({ type: 'selectAll' }) },
-      { label: 'Clear', shortcut: 'Ctrl+Del', disabled: !hasAny, onSelect: () => dispatch({ type: 'clear' }) },
+      { label: 'Select All', shortcut: 'Ctrl+A', disabled: !hasContent, onSelect: () => dispatch({ type: 'selectAll' }) },
+      { label: 'Clear', shortcut: 'Ctrl+Del', disabled: !hasContent, onSelect: () => dispatch({ type: 'clear' }) },
       sep,
       { label: 'Flip Left to Right', disabled: !hasAny, onSelect: () => dispatch({ type: 'flip', axis: 'leftRight' }) },
       { label: 'Flip Top to Bottom', disabled: !hasAny, onSelect: () => dispatch({ type: 'flip', axis: 'topBottom' }) },
       { label: 'Rotate 90°', disabled: !hasAny, onSelect: () => dispatch({ type: 'rotate90' }) },
+    ] },
+    { label: 'Insert', items: [
+      { label: 'Picture…', onSelect: c.file.insertPicture },
     ] },
     { label: 'Tools', items: [
       { label: 'Clean Structure', shortcut: 'F9', disabled: !hasAny, onSelect: () => cleanAction(state, dispatch) },

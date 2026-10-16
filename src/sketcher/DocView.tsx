@@ -3,7 +3,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 import { BOND_LEN, PX_PER_UNIT } from '../types';
 import type { Analysis, Bond, ColorScheme, Doc } from '../types';
 import { atomColor2D } from '../chem/colors';
-import { ringCentroids, sideOf } from './geometry';
+import { HANDLES, handlePoints, objectBox, ringCentroids, sideOf, TEXT_LINE_HEIGHT, wrapText } from './geometry';
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 // chemistry text stays LTR even inside an RTL page
@@ -37,7 +37,10 @@ export function readCanvasColors(): CanvasColors {
 }
 
 /** Selection / hover halos drawn under the bonds and behind the labels. Optional; thumbnails omit it. */
-export type Marks = { selAtoms?: Set<number>; selBonds?: Set<number>; hovAtoms?: Set<number>; hovBonds?: Set<number> };
+export type Marks = {
+  selAtoms?: Set<number>; selBonds?: Set<number>; hovAtoms?: Set<number>; hovBonds?: Set<number>;
+  selObjects?: Set<number>; hovObjects?: Set<number>; editingObjectId?: number | null;
+};
 
 type Rect = { x0: number; y0: number; x1: number; y1: number };
 /** Label layout in px relative to the atom centre. `rects` is the union the bonds must stay out of. */
@@ -289,14 +292,80 @@ function DocViewBody({ doc, scale, marks, analysis, showStereo, scheme = 'cpk', 
       {notes.map((n) => (
         <text key={n.key} x={n.x} y={n.y} {...LTR} textAnchor="middle" dominantBaseline="central" fontSize={10} style={{ fill: 'var(--text-2)', fontFamily: 'inherit', fontStyle: 'italic', pointerEvents: 'none' }}>{n.text}</text>
       ))}
+      {/* free canvas objects (Text + Picture) */}
+      {(doc.objects ?? []).map((o) => {
+        const b = objectBox(o);
+        const ox = b.x * scale, oy = b.y * scale, ow = b.w * scale, oh = b.h * scale;
+        const sel = !!marks?.selObjects?.has(o.id), hov = !!marks?.hovObjects?.has(o.id);
+        const editing = marks?.editingObjectId === o.id;
+        return (
+          <g key={`o${o.id}`} data-object-id={o.id} data-object-kind={o.kind}>
+            {o.kind === 'image' ? (
+              <image href={o.src} x={ox} y={oy} width={ow} height={oh} preserveAspectRatio="none" />
+            ) : !editing && (
+              (() => {
+                const lines = wrapText(o.text, o.w * PX_PER_UNIT, o.fontSize, o.bold);
+                const tfs = o.fontSize * zoom, lh = tfs * TEXT_LINE_HEIGHT;
+                const align = o.align ?? 'left';
+                const tx = align === 'center' ? ox + ow / 2 : align === 'right' ? ox + ow : ox;
+                const anchor = align === 'center' ? 'middle' : align === 'right' ? 'end' : 'start';
+                const col = o.color || scheme !== 'cpk' ? atomColor2D(scheme, 'C', o.color, colors.bg, colors.text) : 'var(--atom-label)';
+                return (
+                  <text
+                    x={tx}
+                    y={oy}
+                    {...LTR}
+                    textAnchor={anchor}
+                    fontSize={tfs}
+                    fontWeight={o.bold ? 600 : undefined}
+                    style={{ fill: col, fontFamily: 'inherit', fontWeight: o.bold ? 600 : undefined }}
+                  >
+                    {lines.map((ln, idx) => (
+                      <tspan key={idx} x={tx} dy={idx === 0 ? tfs * 0.88 : lh}>{ln || ' '}</tspan>
+                    ))}
+                  </text>
+                );
+              })()
+            )}
+            {hov && !sel && (
+              <rect x={ox - 2} y={oy - 2} width={ow + 4} height={oh + 4} rx={4} style={{ fill: 'none', stroke: 'var(--hover)', strokeWidth: 2, pointerEvents: 'none' }} />
+            )}
+            {sel && (
+              <>
+                <rect x={ox} y={oy} width={ow} height={oh} style={{ fill: 'none', stroke: 'var(--accent)', strokeWidth: 1, pointerEvents: 'none' }} />
+                {HANDLES.map((dir) => {
+                  const hp = handlePoints(b)[dir];
+                  const hx = hp.x * scale, hy = hp.y * scale;
+                  return (
+                    <rect
+                      key={dir}
+                      data-handle={dir}
+                      x={hx - 4}
+                      y={hy - 4}
+                      width={8}
+                      height={8}
+                      style={{ fill: 'var(--surface)', stroke: 'var(--accent)', strokeWidth: 1 }}
+                    />
+                  );
+                })}
+              </>
+            )}
+          </g>
+        );
+      })}
     </g>
   );
 }
 
 /** viewBox string that fits `doc` drawn at `scale`, with `pad` px margin (plus room for labels). */
 export function fitViewBox(doc: Doc, scale: number, pad = 8): string {
-  if (!doc.atoms.length) return '0 0 100 100';
+  if (!doc.atoms.length && !(doc.objects?.length)) return '0 0 100 100';
   const xs = doc.atoms.map((a) => a.x * scale), ys = doc.atoms.map((a) => a.y * scale);
+  for (const o of doc.objects ?? []) {
+    const b = objectBox(o);
+    xs.push(b.x * scale, (b.x + b.w) * scale);
+    ys.push(b.y * scale, (b.y + b.h) * scale);
+  }
   const p = pad + 8;
   const x0 = Math.min(...xs) - p, y0 = Math.min(...ys) - p;
   return `${x0} ${y0} ${Math.max(...xs) + p - x0} ${Math.max(...ys) + p - y0}`;

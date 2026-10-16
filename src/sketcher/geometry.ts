@@ -1,8 +1,12 @@
 // Model↔screen transform, hit-testing and bond-direction math. y grows downward; angles in radians, atan2(dy, dx).
 import { BOND_LEN, PX_PER_UNIT } from '../types';
-import type { Doc, Hover, Selection, View } from '../types';
+import type { CanvasObject, Doc, Hover, Selection, TextObject, View } from '../types';
 
 export type Pt = { x: number; y: number };
+export type Box4 = { x: number; y: number; w: number; h: number };
+export type HandleDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+export const HANDLES: HandleDir[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+export const TEXT_LINE_HEIGHT = 1.35;
 
 export const ATOM_R = 0.35; // model units
 export const BOND_R = 0.25;
@@ -84,11 +88,91 @@ export function defaultDirection(doc: Doc, atomId: number): number {
   return norm(bestAt + bestGap / 2);
 }
 
-/** Atoms inside the rectangle, and bonds with both atoms inside. */
+/** Approximate width of a single line of text in px (IBM Plex Sans). */
+export function measureTextLine(t: string, fontSize: number, bold?: boolean): number {
+  const k = bold ? 1.07 : 1;
+  return [...t].reduce((w, c) => w + fontSize * k * (/[A-Z*]/.test(c) ? 0.68 : /[a-z]/.test(c) ? 0.52 : /[0-9]/.test(c) ? 0.58 : /\s/.test(c) ? 0.3 : 0.6), 0);
+}
+
+/** Word-wrap `text` to fit within `maxWidthPx` (at `fontSize` px). Preserves explicit newlines. */
+export function wrapText(text: string, maxWidthPx: number, fontSize: number, bold?: boolean): string[] {
+  const limit = Math.max(fontSize, maxWidthPx);
+  const out: string[] = [];
+  for (const para of text.split(/\r?\n/)) {
+    if (!para) { out.push(''); continue; }
+    const words = para.split(' ');
+    let cur = '';
+    for (const word of words) {
+      const cand = cur ? `${cur} ${word}` : word;
+      if (!cur && measureTextLine(word, fontSize, bold) > limit) {
+        let chunk = '';
+        for (const ch of word) {
+          if (chunk && measureTextLine(chunk + ch, fontSize, bold) > limit) { out.push(chunk); chunk = ch; }
+          else chunk += ch;
+        }
+        cur = chunk;
+      } else if (cur && measureTextLine(cand, fontSize, bold) > limit) {
+        out.push(cur);
+        cur = word;
+      } else {
+        cur = cand;
+      }
+    }
+    out.push(cur);
+  }
+  return out.length ? out : [''];
+}
+
+/** Height of a text object in model units based on its wrapped lines and fontSize. */
+export function textHeightUnits(o: Pick<TextObject, 'text' | 'w' | 'fontSize' | 'bold'>): number {
+  const lines = wrapText(o.text || ' ', o.w * PX_PER_UNIT, o.fontSize, o.bold);
+  return Math.max(o.fontSize * 1.4, lines.length * o.fontSize * TEXT_LINE_HEIGHT) / PX_PER_UNIT;
+}
+
+/** Bounding box of a canvas object in model units. */
+export function objectBox(o: CanvasObject): Box4 {
+  return o.kind === 'image' ? { x: o.x, y: o.y, w: o.w, h: o.h } : { x: o.x, y: o.y, w: o.w, h: textHeightUnits(o) };
+}
+
+/** The 8 resize handle centres (4 corners + 4 sides) for `box` in model units. */
+export function handlePoints(box: Box4): Record<HandleDir, Pt> {
+  const { x, y, w, h } = box, mx = x + w / 2, my = y + h / 2, r = x + w, b = y + h;
+  return {
+    nw: { x, y }, n: { x: mx, y }, ne: { x: r, y }, e: { x: r, y: my },
+    se: { x: r, y: b }, s: { x: mx, y: b }, sw: { x, y: b }, w: { x, y: my },
+  };
+}
+
+/** Closest handle of `box` within `tolModel` model units, or null. */
+export function hitHandle(box: Box4, x: number, y: number, tolModel: number): HandleDir | null {
+  const pts = handlePoints(box);
+  let best: HandleDir | null = null, bd = tolModel * tolModel;
+  for (const dir of HANDLES) {
+    const p = pts[dir], d = (p.x - x) ** 2 + (p.y - y) ** 2;
+    if (d <= bd) { best = dir; bd = d; }
+  }
+  return best;
+}
+
+/** Topmost canvas object whose box contains (x, y) (with optional `pad` in model units), or null. */
+export function hitObject(doc: Doc, x: number, y: number, pad = 0): CanvasObject | null {
+  const objs = doc.objects ?? [];
+  for (let i = objs.length - 1; i >= 0; i--) {
+    const o = objs[i], b = objectBox(o);
+    if (x >= b.x - pad && x <= b.x + b.w + pad && y >= b.y - pad && y <= b.y + b.h + pad) return o;
+  }
+  return null;
+}
+
+/** Atoms inside the rectangle, bonds with both atoms inside, and objects inside/overlapping the rectangle. */
 export function rectSelect(doc: Doc, a: Pt, b: Pt): Selection {
   const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
   const inside = new Set(doc.atoms.filter((p) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1).map((p) => p.id));
-  return { atoms: [...inside], bonds: doc.bonds.filter((x) => inside.has(x.a) && inside.has(x.b)).map((x) => x.id) };
+  const objects = (doc.objects ?? []).filter((o) => {
+    const box = objectBox(o), cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+    return (o.x >= x0 && o.x <= x1 && o.y >= y0 && o.y <= y1) || (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1);
+  }).map((o) => o.id);
+  return { atoms: [...inside], bonds: doc.bonds.filter((x) => inside.has(x.a) && inside.has(x.b)).map((x) => x.id), objects };
 }
 
 const DEG = Math.PI / 180;

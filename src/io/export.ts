@@ -45,7 +45,7 @@ function markup(n: ReactNode): string {
   }
   const { children, style, ...rest } = props;
   if (typeof type !== 'string') return markup(children as ReactNode); // Fragment
-  const attrs = Object.entries(rest).filter(([, v]) => v != null && v !== false).map(([k, v]) => ` ${k === 'className' ? 'class' : k === 'viewBox' || k === 'dir' ? k : kebab(k)}="${esc(v)}"`).join('');
+  const attrs = Object.entries(rest).filter(([, v]) => v != null && v !== false).map(([k, v]) => ` ${k === 'className' ? 'class' : k === 'viewBox' || k === 'dir' || k === 'preserveAspectRatio' ? k : kebab(k)}="${esc(v)}"`).join('');
   const css = Object.entries((style ?? {}) as Record<string, unknown>).filter(([, v]) => v != null).map(([k, v]) => `${kebab(k)}:${v}`).join(';');
   return `<${type}${attrs}${css ? ` style="${esc(css)}"` : ''}>${markup(children as ReactNode)}</${type}>`;
 }
@@ -107,6 +107,109 @@ export async function readStructureFile(file: File): Promise<Doc> {
   } catch { /* falls through to the readable error */ }
   if (!doc || !doc.atoms.length) throw new Error("Couldn't read this file as a structure");
   return doc;
+}
+
+const MAX_IMG_PX = 2048;
+export const WARN_IMG_BYTES = 3 * 1024 * 1024;
+
+export function isImageFile(file: File | Blob): boolean {
+  if (file.type && file.type.startsWith('image/')) return true;
+  const name = (file as File).name ?? '';
+  return /\.(png|jpe?g|webp|gif|svg)$/i.test(name);
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+/** Read width and height from a PNG data URL's IHDR chunk (works in Node tests without DOM Image decoding). */
+function pngDimsFromDataUrl(dataUrl: string): { width: number; height: number } | null {
+  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)/i.exec(dataUrl);
+  if (!m) return null;
+  try {
+    const raw = atob(m[1].slice(0, 48));
+    if (raw.length < 24 || raw.slice(1, 4) !== 'PNG') return null;
+    const u32 = (o: number) => ((raw.charCodeAt(o) << 24) | (raw.charCodeAt(o + 1) << 16) | (raw.charCodeAt(o + 2) << 8) | raw.charCodeAt(o + 3)) >>> 0;
+    const width = u32(16), height = u32(20);
+    return width > 0 && height > 0 ? { width, height } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Read an image File/Blob or data: URL, rasterising SVG to PNG and downscaling to ≤2048 px on the long side.
+ * Returns the data URL, pixel dimensions, model-unit dimensions (w, h), and an optional warning above 3 MB.
+ */
+export async function readImageFile(
+  input: File | Blob | string,
+  filename?: string,
+): Promise<{ src: string; width: number; height: number; w: number; h: number; warn?: string; name?: string }> {
+  let dataUrl: string;
+  let rawBytes = 0;
+  let name = filename;
+  let isSvg = false;
+
+  if (typeof input === 'string') {
+    if (!/^data:image\//i.test(input.trim())) throw new Error("Couldn't read this image");
+    dataUrl = input.trim();
+    rawBytes = Math.floor(((dataUrl.split(',')[1]?.length ?? 0) * 3) / 4);
+    isSvg = /^data:image\/svg\+xml/i.test(dataUrl);
+  } else {
+    rawBytes = input.size;
+    name = name ?? (input instanceof File ? input.name : undefined);
+    const ext = /\.([^.]+)$/.exec(name ?? '')?.[1].toLowerCase();
+    isSvg = input.type.includes('svg') || ext === 'svg';
+    const mime = input.type || (isSvg ? 'image/svg+xml' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/png');
+    const bytes = new Uint8Array(await input.arrayBuffer());
+    dataUrl = `data:${mime};base64,${bytesToBase64(bytes)}`;
+  }
+
+  let src = dataUrl;
+  const pngDim = !isSvg ? pngDimsFromDataUrl(dataUrl) : null;
+  let width = pngDim?.width ?? 160;
+  let height = pngDim?.height ?? 120;
+
+  const needDecode = isSvg || !pngDim || Math.max(width, height) > MAX_IMG_PX;
+  if (needDecode && typeof Image !== 'undefined' && typeof document !== 'undefined') {
+    const decoded = await new Promise<{ nw: number; nh: number; img: HTMLImageElement } | null>((resolve) => {
+      const img = new Image();
+      const t = setTimeout(() => resolve(null), 2000);
+      img.onload = () => { clearTimeout(t); resolve({ nw: img.naturalWidth || img.width || 160, nh: img.naturalHeight || img.height || 120, img }); };
+      img.onerror = () => { clearTimeout(t); resolve(null); };
+      img.src = dataUrl;
+    });
+    if (decoded) {
+      const longSide = Math.max(decoded.nw, decoded.nh, 1);
+      const scale = longSide > MAX_IMG_PX ? MAX_IMG_PX / longSide : 1;
+      width = Math.max(1, Math.round(decoded.nw * scale));
+      height = Math.max(1, Math.round(decoded.nh * scale));
+      if (isSvg || scale < 1) {
+        try {
+          const c = document.createElement('canvas');
+          c.width = width;
+          c.height = height;
+          const g = c.getContext('2d');
+          if (g) {
+            g.drawImage(decoded.img, 0, 0, width, height);
+            src = c.toDataURL('image/png');
+          }
+        } catch { /* canvas unavailable in headless unit test */ }
+      }
+    }
+  }
+
+  const w0 = width / PX_PER_UNIT, h0 = height / PX_PER_UNIT;
+  const long0 = Math.max(w0, h0) || 3;
+  // ponytail: clamp initial canvas size to [3, 9] model units (~80–240 px at zoom 1) so tiny icons and 2048 px photos both land at a usable size
+  const k = long0 < 3 ? 3 / long0 : long0 > 9 ? 9 / long0 : 1;
+  const w = +(w0 * k).toFixed(3);
+  const h = +(h0 * k).toFixed(3);
+  const finalBytes = Math.max(rawBytes, Math.floor(((src.split(',')[1]?.length ?? 0) * 3) / 4));
+  const warn = finalBytes > WARN_IMG_BYTES ? 'Large image (>3 MB): saving to browser storage may be slow.' : undefined;
+  return { src, width, height, w, h, ...(warn ? { warn } : {}), ...(name ? { name } : {}) };
 }
 
 /** Trigger a browser download. */

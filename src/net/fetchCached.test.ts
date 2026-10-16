@@ -66,6 +66,38 @@ describe('fetchCached', () => {
     expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
+  it('retries a 500 and succeeds on the next attempt', async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response('', { status: 500 }))
+      .mockResolvedValueOnce(json({ ok: 1 }));
+    const p = fetchCached('https://example.org/five');
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(p).resolves.toEqual({ ok: 1 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up on a persistent 500 within the total cap with a readable message', async () => {
+    fetchMock.mockImplementation(async () => new Response('', { status: 500 }));
+    const t0 = Date.now();
+    let failedAt = NaN;
+    const p = fetchCached('https://www.ebi.ac.uk/chembl/api/data/down');
+    p.catch(() => { failedAt = Date.now(); });
+    const assertion = expect(p).rejects.toThrow("ChEMBL isn't responding right now (server error). Try again later.");
+    await vi.advanceTimersByTimeAsync(45_000);
+    await assertion;
+    expect(failedAt - t0).toBeLessThanOrEqual(45_000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('times out a hung attempt with a readable message', async () => {
+    fetchMock.mockImplementation((_u: string, init: RequestInit) => new Promise((_r, rej) => init.signal!.addEventListener('abort', () => rej(new DOMException('x', 'AbortError')))));
+    const p = fetchCached('https://www.ebi.ac.uk/chembl/api/data/hang');
+    const assertion = expect(p).rejects.toThrow('ChEMBL took too long to respond. Try again later.');
+    await vi.advanceTimersByTimeAsync(20_000);
+    await assertion;
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('de-duplicates in-flight requests and serves repeats from the cache', async () => {
     fetchMock.mockImplementation(async () => json({ n: 1 }));
     const [a, b] = await Promise.all([fetchCached('https://example.org/d'), fetchCached('https://example.org/d')]);

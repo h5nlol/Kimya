@@ -5,7 +5,11 @@ export type Atom = { id: number; el: string; x: number; y: number; charge: numbe
 export type BondStereo = 'none' | 'up' | 'down' | 'either';
 export type Bond = { id: number; a: number; b: number; order: 1 | 2 | 3; stereo: BondStereo };
 /** Model units: bond length 1.5 (RDKit 2D convention). y grows downward (screen-like). */
-export type Doc = { atoms: Atom[]; bonds: Bond[]; nextId: number };
+/** Free canvas objects (ChemSketch Draw mode). Model units like atoms; x,y = top-left; never sent to RDKit/MOL/SMILES. */
+export type TextObject = { id: number; kind: 'text'; x: number; y: number; w: number; text: string; fontSize: number /* px at zoom 1 */; bold?: boolean; align?: 'left' | 'center' | 'right'; color?: string };
+export type ImageObject = { id: number; kind: 'image'; x: number; y: number; w: number; h: number; src: string /* data: URL, downscaled ≤2048px */; name?: string };
+export type CanvasObject = TextObject | ImageObject;
+export type Doc = { atoms: Atom[]; bonds: Bond[]; nextId: number; objects?: CanvasObject[] /* drawn above bonds, below selection */ };
 
 export const BOND_LEN = 1.5;
 /** px per model unit at zoom 1 → a bond is 40px */
@@ -21,7 +25,8 @@ export type Tool =
   | 'stereoDown'    // Down Stereo Bonds
   | 'stereoEither'  // Undefined Stereo Bond
   | 'chain'         // Draw Chains
-  | 'template';     // ring / radical / template stamp (uses AppState.template)
+  | 'template'      // ring / radical / template stamp (uses AppState.template)
+  | 'text';         // Text (ChemSketch Draw mode): click to add a text box, click a box to edit
 
 /** What the 'template' tool stamps. Rings are built geometrically; frags come from SMILES via RDKit (src/chem/fragments.ts). */
 export type Template =
@@ -30,7 +35,7 @@ export type Template =
   // frag.doc: 2D coords in model units, y down, centred on origin.
   // frag.attach: atom id in frag.doc that bonds to the clicked canvas atom (Table of Radicals); null = free-standing (Template Window).
 
-export type Selection = { atoms: number[]; bonds: number[] };
+export type Selection = { atoms: number[]; bonds: number[]; objects?: number[] };
 export type Hover = { kind: 'atom' | 'bond'; id: number } | null;
 /** Screen transform: screen = model * PX_PER_UNIT * zoom + (x, y) */
 export type View = { x: number; y: number; zoom: number };

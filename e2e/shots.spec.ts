@@ -231,3 +231,80 @@ test('colors', async ({ page }, testInfo) => {
   }
   await page.screenshot({ path: shotPath(testInfo, '12-jmol-3d'), fullPage: false });
 });
+
+// Q1: canvas objects — add text box, resize it, paste a tiny PNG, screenshot step '13-objects'
+test('canvas-objects', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    try {
+      localStorage.setItem('kimya.tutorial', 'skipped');
+    } catch {
+      // Storage blocked: the tutorial may show, screenshots still run.
+    }
+  });
+  try {
+    await page.goto('/');
+    await page.waitForTimeout(2000);
+
+    // Paste aspirin first so the canvas has structure + caption
+    await pasteText(page, 'CC(=O)Oc1ccccc1C(=O)O');
+    await page.waitForTimeout(600);
+
+    const box = await findCanvasBox(page);
+    if (box) {
+      // 1. Select Text tool
+      const textBtn = page.getByRole('button', { name: 'Text', exact: true }).first();
+      if ((await textBtn.count()) > 0) {
+        await textBtn.click();
+      } else {
+        await page.keyboard.press('t');
+      }
+      await page.waitForTimeout(200);
+
+      // Click above the molecule to add text box
+      const tx = box.x + box.width / 2 - 80;
+      const ty = box.y + 70;
+      await page.mouse.click(tx, ty);
+      await page.waitForTimeout(200);
+
+      // Type text into the textarea
+      await page.keyboard.type('Aspirin — 180.16 g/mol');
+      await page.waitForTimeout(200);
+
+      // Finish editing (press Escape or click outside)
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(300);
+
+      // 2. Resize it via handle
+      const handle = page.locator('rect[data-handle="se"]').or(page.locator('rect[data-handle="e"]')).first();
+      if ((await handle.count()) > 0) {
+        const hb = await handle.boundingBox();
+        if (hb) {
+          const hx = hb.x + hb.width / 2;
+          const hy = hb.y + hb.height / 2;
+          await page.mouse.move(hx, hy);
+          await page.mouse.down();
+          await page.mouse.move(hx + 40, hy + 20, { steps: 5 });
+          await page.mouse.up();
+          await page.waitForTimeout(300);
+        }
+      }
+
+      // 3. Paste a tiny PNG via a synthetic paste event with a File in DataTransfer
+      await page.evaluate(() => {
+        const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+        const bin = atob(pngBase64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const file = new File([bytes], 'sample.png', { type: 'image/png' });
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true }));
+      });
+      await page.waitForTimeout(800);
+    }
+  } catch {
+    // Missing UI: still take the screenshot.
+  }
+  await page.screenshot({ path: shotPath(testInfo, '13-objects'), fullPage: false });
+});
+

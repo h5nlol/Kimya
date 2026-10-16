@@ -20,6 +20,8 @@ export type CanvasProps = {
 
 /** The canvas' current view, updated synchronously (state.view lags a render behind a resize). Null while no canvas is mounted. */
 export const liveView: { get: (() => View) | null } = { get: null };
+/** Allows ContextMenu ("Edit text") to open the inline textarea editor for a TextObject id. */
+export const liveEditText: { start: ((id: number) => void) | null } = { start: null };
 
 const STEREO: Partial<Record<Tool, BondStereo>> = { stereoUp: 'up', stereoDown: 'down', stereoEither: 'either' };
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -28,9 +30,22 @@ const sameHover = (a: Hover, b: Hover) => a?.kind === b?.kind && a?.id === b?.id
 /** Transient render state while a gesture is in flight. */
 type Live = { doc?: Doc; line?: { a: Pt; b: Pt }; rect?: { a: Pt; b: Pt }; hl?: number | null; chain?: { pts: Pt[]; text: string } };
 
+type EditBox = {
+  id: number | null;
+  x: number;
+  y: number;
+  w: number;
+  text: string;
+  fontSize: number;
+  bold?: boolean;
+  align?: 'left' | 'center' | 'right';
+  color?: string;
+};
+
 type Gesture =
-  | { kind: 'press'; id: number; p: Pt; m: Pt; hit: Hover; shift: boolean; touch: boolean }
-  | { kind: 'move'; touch: boolean; ids: number[]; base: Doc; m: Pt; single: number | null; target: number | null }
+  | { kind: 'press'; id: number; p: Pt; m: Pt; hit: Hover; objHit: number | null; handleHit: { objId: number; dir: G.HandleDir } | null; shift: boolean; touch: boolean }
+  | { kind: 'move'; touch: boolean; ids: number[]; objIds: number[]; base: Doc; m: Pt; single: number | null; target: number | null }
+  | { kind: 'resize'; objId: number; handle: G.HandleDir; base: Doc; m: Pt }
   | { kind: 'rect'; m: Pt; base: Selection; shift: boolean }
   | { kind: 'bond'; touch: boolean; from: number | null; m: Pt; stereo: BondStereo; target: number | null }
   | { kind: 'chain'; touch: boolean; from: number | null; m: Pt; target: number | null }
@@ -76,6 +91,11 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
   const ctxCb = useRef(onContextMenu);
   ctxCb.current = onContextMenu;
   const [live, setLive] = useState<Live | null>(null);
+  const [editBox, setEditBox] = useState<EditBox | null>(null);
+  const editRef = useRef<EditBox | null>(null);
+  editRef.current = editBox;
+  const taFocused = useRef(false);
+  const [hovObj, setHovObj] = useState<number | null>(null);
   const g = useRef<Gesture | null>(null);
   const ptrs = useRef(new Map<number, Pt>());
   const lastType = useRef('mouse');
@@ -86,9 +106,49 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
   const size = useRef<{ w: number; h: number } | null>(null);
   const [tplAt, setTplAt] = useState<{ m: Pt; shift: boolean } | null>(null);
 
+  const commit = (doc: Doc, selection?: Selection) => {
+    st.current = { ...st.current, doc, ...(selection ? { selection } : {}) };
+    dispatch({ type: 'commit', doc, selection });
+  };
+
+  const finishEdit = (toSelect = false) => {
+    const cur = editRef.current;
+    if (!cur) return;
+    editRef.current = null;
+    taFocused.current = false;
+    setEditBox(null);
+    const hasText = cur.text.trim().length > 0;
+    const doc = st.current.doc;
+    if (!hasText) {
+      if (cur.id !== null) commit(M.deleteObjects(doc, [cur.id]), { atoms: [], bonds: [], objects: [] });
+    } else if (cur.id === null) {
+      const r = M.addText(doc, cur.x, cur.y, cur.text, { w: cur.w, fontSize: cur.fontSize, bold: cur.bold, align: cur.align, color: cur.color });
+      commit(r.doc, { atoms: [], bonds: [], objects: [r.id] });
+    } else {
+      const next = M.updateText(doc, cur.id, { text: cur.text, w: cur.w });
+      if (next !== doc) commit(next, { atoms: [], bonds: [], objects: [cur.id] });
+      else dispatch({ type: 'select', selection: { atoms: [], bonds: [], objects: [cur.id] } });
+    }
+    if (toSelect) dispatch({ type: 'setTool', tool: 'select' });
+  };
+
+  const startEditById = (id: number) => {
+    if (editRef.current) finishEdit(false);
+    const o = st.current.doc.objects?.find((x) => x.id === id);
+    if (o?.kind === 'text') {
+      taFocused.current = false;
+      dispatch({ type: 'select', selection: { atoms: [], bonds: [], objects: [o.id] } });
+      setEditBox({ ...o });
+    }
+  };
+
   // Update the ref copy at once too: the ResizeObserver can fire again before React re-renders, and must not act on a stale view.
   const setView = (view: View) => { st.current = { ...st.current, view }; dispatch({ type: 'setView', view }); };
-  useEffect(() => { liveView.get = () => st.current.view; return () => { liveView.get = null; }; }, []);
+  useEffect(() => {
+    liveView.get = () => st.current.view;
+    liveEditText.start = startEditById;
+    return () => { liveView.get = null; liveEditText.start = null; };
+  }, []);
 
   const local = (e: { clientX: number; clientY: number }): Pt => {
     const r = svg.current!.getBoundingClientRect();
@@ -104,7 +164,6 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
     dispatch({ type: 'hover', hover: h });
   };
   const atomPt = (doc: Doc, id: number): Pt => doc.atoms.find((a) => a.id === id)!;
-  const commit = (doc: Doc, selection?: Selection) => dispatch({ type: 'commit', doc, selection });
 
   // wheel zoom around the cursor (native listener: React's onWheel is passive)
   useEffect(() => {
@@ -159,15 +218,41 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
     return [...ids];
   };
 
+  const hitHandleAt = (m: Pt, touch: boolean): { objId: number; dir: G.HandleDir } | null => {
+    const { doc, selection, view } = st.current;
+    const selObjs = selection.objects ?? [];
+    if (selObjs.length !== 1 || selection.atoms.length > 0) return null;
+    const so = doc.objects?.find((o) => o.id === selObjs[0]);
+    if (!so) return null;
+    // ponytail: Touch gets >=44px handle targets (22px radius); desktop gets 7px radius around the 8px square handle.
+    const tol = (touch ? 22 : 7) / (PX_PER_UNIT * view.zoom);
+    const dir = G.hitHandle(G.objectBox(so), m.x, m.y, tol);
+    return dir ? { objId: so.id, dir } : null;
+  };
+
   const begin = (gs: Extract<Gesture, { kind: 'press' }>) => {
     const { tool, doc, selection } = st.current;
+    if (gs.handleHit) {
+      g.current = { kind: 'resize', objId: gs.handleHit.objId, handle: gs.handleHit.dir, base: doc, m: gs.m };
+      return;
+    }
     const h = gs.hit;
     if (tool === 'select') {
-      if (!h) { g.current = { kind: 'rect', m: gs.m, base: selection, shift: gs.shift }; return; }
-      const selected = h.kind === 'atom' ? selection.atoms.includes(h.id) : selection.bonds.includes(h.id);
-      const bond = h.kind === 'bond' ? doc.bonds.find((b) => b.id === h.id) : undefined;
-      const ids = selected ? selectionAtoms() : bond ? [bond.a, bond.b] : [h.id];
-      g.current = { kind: 'move', touch: gs.touch, ids, base: doc, m: gs.m, single: ids.length === 1 ? ids[0] : null, target: null };
+      if (!h && gs.objHit === null) { g.current = { kind: 'rect', m: gs.m, base: selection, shift: gs.shift }; return; }
+      if (gs.objHit !== null && !h) {
+        const curObjs = selection.objects ?? [];
+        const objSelected = curObjs.includes(gs.objHit);
+        const ids = objSelected ? selectionAtoms() : [];
+        const objIds = objSelected ? curObjs : [gs.objHit];
+        if (!objSelected) dispatch({ type: 'select', selection: { atoms: [], bonds: [], objects: [gs.objHit] } });
+        g.current = { kind: 'move', touch: gs.touch, ids, objIds, base: doc, m: gs.m, single: null, target: null };
+        return;
+      }
+      const selected = h!.kind === 'atom' ? selection.atoms.includes(h!.id) : selection.bonds.includes(h!.id);
+      const bond = h!.kind === 'bond' ? doc.bonds.find((b) => b.id === h!.id) : undefined;
+      const ids = selected ? selectionAtoms() : bond ? [bond.a, bond.b] : [h!.id];
+      const objIds = selected ? (selection.objects ?? []) : [];
+      g.current = { kind: 'move', touch: gs.touch, ids, objIds, base: doc, m: gs.m, single: ids.length === 1 && !objIds.length ? ids[0] : null, target: null };
     } else if (tool === 'draw' || STEREO[tool]) {
       if (h?.kind === 'bond' || (!h && tool !== 'draw')) { g.current = { kind: 'none' }; return; }
       g.current = { kind: 'bond', touch: gs.touch, from: h ? h.id : null, m: gs.m, stereo: STEREO[tool] ?? 'none', target: null };
@@ -178,8 +263,12 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
 
   const update = (gs: Gesture, p: Pt, shift: boolean) => {
     const m = model(p), doc = st.current.doc;
-    if (gs.kind === 'move') {
-      const d = M.translateAtoms(gs.base, gs.ids, m.x - gs.m.x, m.y - gs.m.y);
+    if (gs.kind === 'resize') {
+      const d = M.resizeObject(gs.base, gs.objId, gs.handle, m.x - gs.m.x, m.y - gs.m.y, shift);
+      setLive({ doc: d });
+    } else if (gs.kind === 'move') {
+      const dx = m.x - gs.m.x, dy = m.y - gs.m.y;
+      const d = M.translateObjects(M.translateAtoms(gs.base, gs.ids, dx, dy), gs.objIds, dx, dy);
       gs.target = null;
       if (gs.single !== null) {
         const at = atomPt(d, gs.single);
@@ -203,6 +292,18 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
   const click = (gs: Extract<Gesture, { kind: 'press' }>) => {
     const { tool, doc, element, selection } = st.current;
     const h = gs.hit;
+    if (gs.handleHit) return;
+    if (tool === 'text') {
+      const hitObj = gs.objHit !== null ? doc.objects?.find((o) => o.id === gs.objHit) : G.hitObject(doc, gs.m.x, gs.m.y);
+      taFocused.current = false;
+      if (hitObj?.kind === 'text') {
+        dispatch({ type: 'select', selection: { atoms: [], bonds: [], objects: [hitObj.id] } });
+        setEditBox({ ...hitObj });
+      } else {
+        setEditBox({ id: null, x: gs.m.x, y: gs.m.y, w: M.DEFAULT_TEXT_W, text: '', fontSize: M.DEFAULT_FONT_SIZE });
+      }
+      return;
+    }
     if (tool === 'draw') {
       if (!h) commit(M.addAtom(doc, element, gs.m.x, gs.m.y).doc);
       else if (h.kind === 'bond') commit(M.cycleBondOrder(doc, h.id));
@@ -219,10 +320,17 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
       const res = templateDoc(doc, st.current.template, st.current.templateRotation, h, gs.m, gs.shift);
       if (res) commit(res);
     } else if (tool === 'select') {
-      if (!h) { if (!gs.shift) dispatch({ type: 'select', selection: { atoms: [], bonds: [] } }); return; }
+      if (!h && gs.objHit !== null) {
+        const curObjs = selection.objects ?? [];
+        const has = curObjs.includes(gs.objHit);
+        if (!gs.shift) dispatch({ type: 'select', selection: { atoms: [], bonds: [], objects: [gs.objHit] } });
+        else dispatch({ type: 'select', selection: { ...selection, objects: has ? curObjs.filter((i) => i !== gs.objHit) : [...curObjs, gs.objHit] } });
+        return;
+      }
+      if (!h) { if (!gs.shift) dispatch({ type: 'select', selection: { atoms: [], bonds: [], objects: [] } }); return; }
       const key = h.kind === 'atom' ? 'atoms' : 'bonds';
       const has = selection[key].includes(h.id);
-      if (!gs.shift) dispatch({ type: 'select', selection: { atoms: key === 'atoms' ? [h.id] : [], bonds: key === 'bonds' ? [h.id] : [] } });
+      if (!gs.shift) dispatch({ type: 'select', selection: { atoms: key === 'atoms' ? [h.id] : [], bonds: key === 'bonds' ? [h.id] : [], objects: [] } });
       else dispatch({ type: 'select', selection: { ...selection, [key]: has ? selection[key].filter((i) => i !== h.id) : [...selection[key], h.id] } });
     }
   };
@@ -231,13 +339,26 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
     const { doc, element, selection } = st.current;
     const m = model(p);
     if (gs.kind === 'press') click(gs);
-    else if (gs.kind === 'move') {
-      let d = M.translateAtoms(gs.base, gs.ids, m.x - gs.m.x, m.y - gs.m.y);
+    else if (gs.kind === 'resize') {
+      const d = M.resizeObject(gs.base, gs.objId, gs.handle, m.x - gs.m.x, m.y - gs.m.y, shift);
+      if (d !== gs.base) commit(d, { atoms: [], bonds: [], objects: [gs.objId] });
+    } else if (gs.kind === 'move') {
+      const dx = m.x - gs.m.x, dy = m.y - gs.m.y;
+      let d = M.translateObjects(M.translateAtoms(gs.base, gs.ids, dx, dy), gs.objIds, dx, dy);
       if (gs.single !== null && gs.target !== null) d = M.mergeAtoms(d, gs.single, gs.target);
       commit(d);
     } else if (gs.kind === 'rect') {
       const r = G.rectSelect(doc, gs.m, m);
-      dispatch({ type: 'select', selection: gs.shift ? { atoms: [...new Set([...gs.base.atoms, ...r.atoms])], bonds: [...new Set([...gs.base.bonds, ...r.bonds])] } : r });
+      dispatch({
+        type: 'select',
+        selection: gs.shift
+          ? {
+              atoms: [...new Set([...gs.base.atoms, ...r.atoms])],
+              bonds: [...new Set([...gs.base.bonds, ...r.bonds])],
+              objects: [...new Set([...(gs.base.objects ?? []), ...(r.objects ?? [])])],
+            }
+          : r,
+      });
     } else if (gs.kind === 'bond') {
       const from = gs.from ?? gs.m;
       const start = gs.from !== null ? atomPt(doc, gs.from) : gs.m;
@@ -251,6 +372,11 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
 
   const onPointerDown = (e: RPE<SVGSVGElement>) => {
     if (e.button === 2) return; // handled by contextmenu
+    if (editRef.current) {
+      finishEdit(false);
+      // Clicking outside a text editor closes it without placing a second box on the same click
+      if (st.current.tool === 'text') return;
+    }
     lastType.current = e.pointerType;
     const p = local(e);
     ptrs.current.set(e.pointerId, p);
@@ -268,10 +394,16 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
       g.current = { kind: 'pan', last: p };
       return;
     }
-    const touch = e.pointerType === 'touch', m = model(p), hit = hitAt(m, touch);
-    g.current = { kind: 'press', id: e.pointerId, p, m, hit, shift: e.shiftKey, touch };
-    if (touch && hit) {
-      const t: ContextTarget = { kind: hit.kind, id: hit.id, clientX: e.clientX, clientY: e.clientY };
+    const touch = e.pointerType === 'touch', m = model(p);
+    const handleHit = hitHandleAt(m, touch);
+    const hit = handleHit ? null : hitAt(m, touch);
+    const obj = handleHit ? null : G.hitObject(st.current.doc, m.x, m.y, touch ? 0.25 / Math.min(1, st.current.view.zoom) : 0);
+    const objHit = obj ? obj.id : null;
+    g.current = { kind: 'press', id: e.pointerId, p, m, hit, objHit, handleHit, shift: e.shiftKey, touch };
+    if (touch && (hit || obj)) {
+      const t: ContextTarget = hit
+        ? { kind: hit.kind, id: hit.id, clientX: e.clientX, clientY: e.clientY }
+        : { kind: 'atom', id: obj!.id, clientX: e.clientX, clientY: e.clientY };
       timer.current = window.setTimeout(() => {
         if (g.current?.kind !== 'press') return;
         g.current = { kind: 'none' };
@@ -285,7 +417,14 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
     if (ptrs.current.has(e.pointerId)) ptrs.current.set(e.pointerId, p);
     let gs = g.current;
     if (!gs) {
-      if (e.pointerType !== 'touch') { setHover(hitAt(model(p), false)); if (st.current.tool === 'template') setTplAt({ m: model(p), shift: e.shiftKey }); }
+      if (e.pointerType !== 'touch') {
+        const m = model(p);
+        const h = hitAt(m, false);
+        setHover(h);
+        const o = !h ? G.hitObject(st.current.doc, m.x, m.y) : null;
+        setHovObj(o ? o.id : null);
+        if (st.current.tool === 'template') setTplAt({ m, shift: e.shiftKey });
+      }
       return;
     }
     if (gs.kind === 'pinch') {
@@ -316,7 +455,7 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
     if (!left) g.current = null;
     setLive(null);
     if (gs) finish(gs, p, e.shiftKey);
-    if (e.pointerType === 'touch') dispatch({ type: 'hover', hover: null });
+    if (e.pointerType === 'touch') { dispatch({ type: 'hover', hover: null }); setHovObj(null); }
   };
 
   const onPointerCancel = (e: RPE<SVGSVGElement>) => {
@@ -324,14 +463,26 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
     clearTimeout(timer.current);
     g.current = ptrs.current.size ? { kind: 'none' } : null;
     setLive(null);
-    if (e.pointerType === 'touch') dispatch({ type: 'hover', hover: null });
+    if (e.pointerType === 'touch') { dispatch({ type: 'hover', hover: null }); setHovObj(null); }
+  };
+
+  const onDoubleClick = (e: RME<SVGSVGElement>) => {
+    const m = model(local(e));
+    const o = G.hitObject(st.current.doc, m.x, m.y);
+    if (o?.kind === 'text') {
+      e.preventDefault();
+      startEditById(o.id);
+    }
   };
 
   const onCtx = (e: RME<SVGSVGElement>) => {
     e.preventDefault();
     if (lastType.current === 'touch') return; // long-press timer owns touch
-    const h = hitAt(model(local(e)), false);
+    const m = model(local(e));
+    const h = hitAt(m, false);
     if (h) { ctxCb.current({ kind: h.kind, id: h.id, clientX: e.clientX, clientY: e.clientY }); return; }
+    const obj = G.hitObject(st.current.doc, m.x, m.y);
+    if (obj) { ctxCb.current({ kind: 'atom', id: obj.id, clientX: e.clientX, clientY: e.clientY }); return; }
     const t = st.current.tool;
     if (t !== 'select') { prevTool.current = t; dispatch({ type: 'setTool', tool: 'select' }); }
     else dispatch({ type: 'setTool', tool: prevTool.current });
@@ -351,6 +502,9 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
     selAtoms: new Set(selection.atoms), selBonds: new Set(selection.bonds),
     hovAtoms: new Set<number>([...(hover?.kind === 'atom' ? [hover.id] : []), ...(live?.hl != null ? [live.hl] : [])]),
     hovBonds: new Set<number>(hover?.kind === 'bond' ? [hover.id] : []),
+    selObjects: new Set(selection.objects ?? []),
+    hovObjects: new Set<number>(hovObj != null ? [hovObj] : []),
+    editingObjectId: editBox?.id ?? null,
   };
 
   // template shadow: follows the pointer on desktop (touch commits on tap without a preview)
@@ -361,51 +515,97 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
   }
 
   return (
-    <svg data-canvas
-      ref={svg}
-      {...LTR}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerCancel}
-      onPointerLeave={() => { if (!g.current) { setHover(null); setTplAt(null); } }}
-      onContextMenu={onCtx}
-      style={{ width: '100%', height: '100%', display: 'block', touchAction: 'none', userSelect: 'none', background: 'var(--canvas-bg)', cursor: state.tool === 'select' ? 'default' : 'crosshair' }}
-    >
-      {gridStep >= 10 && (
-        <>
-          <defs>
-            <pattern id="chem-grid" x={view.x} y={view.y} width={gridStep} height={gridStep} patternUnits="userSpaceOnUse">
-              <circle cx={0} cy={0} r={1} style={{ fill: 'var(--grid)' }} />
-            </pattern>
-          </defs>
-          <rect width="100%" height="100%" fill="url(#chem-grid)" />
-        </>
-      )}
-      <g transform={`translate(${view.x} ${view.y})`}>
-        <DocView doc={doc} scale={scale} marks={marks} analysis={analysis} showStereo={state.showStereo} scheme={atomColors} />
-        {shadow && <g style={{ opacity: 0.4, pointerEvents: 'none' }}><DocView doc={shadow} scale={scale} scheme={atomColors} /></g>}
-      </g>
-      {live?.line && (() => {
-        const A = S(live.line.a), B = S(live.line.b);
-        return <line x1={A.x} y1={A.y} x2={B.x} y2={B.y} style={{ ...stroke, strokeDasharray: '4 3', opacity: 0.6 }} />;
-      })()}
-      {live?.chain && (() => {
-        const P = live.chain.pts.map(S);
-        const tip = P[P.length - 1];
+    <>
+      <svg data-canvas
+        ref={svg}
+        {...LTR}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onPointerLeave={() => { if (!g.current) { setHover(null); setHovObj(null); setTplAt(null); } }}
+        onDoubleClick={onDoubleClick}
+        onContextMenu={onCtx}
+        style={{ width: '100%', height: '100%', display: 'block', touchAction: 'none', userSelect: 'none', background: 'var(--canvas-bg)', cursor: state.tool === 'select' ? 'default' : state.tool === 'text' ? 'text' : 'crosshair' }}
+      >
+        {gridStep >= 10 && (
+          <>
+            <defs>
+              <pattern id="chem-grid" x={view.x} y={view.y} width={gridStep} height={gridStep} patternUnits="userSpaceOnUse">
+                <circle cx={0} cy={0} r={1} style={{ fill: 'var(--grid)' }} />
+              </pattern>
+            </defs>
+            <rect width="100%" height="100%" fill="url(#chem-grid)" />
+          </>
+        )}
+        <g transform={`translate(${view.x} ${view.y})`}>
+          <DocView doc={doc} scale={scale} marks={marks} analysis={analysis} showStereo={state.showStereo} scheme={atomColors} />
+          {shadow && <g style={{ opacity: 0.4, pointerEvents: 'none' }}><DocView doc={shadow} scale={scale} scheme={atomColors} /></g>}
+        </g>
+        {live?.line && (() => {
+          const A = S(live.line.a), B = S(live.line.b);
+          return <line x1={A.x} y1={A.y} x2={B.x} y2={B.y} style={{ ...stroke, strokeDasharray: '4 3', opacity: 0.6 }} />;
+        })()}
+        {live?.chain && (() => {
+          const P = live.chain.pts.map(S);
+          const tip = P[P.length - 1];
+          return (
+            <g style={{ pointerEvents: 'none' }}>
+              <polyline points={P.map((q) => `${q.x},${q.y}`).join(' ')} style={{ ...stroke, fill: 'none', strokeLinejoin: 'round', strokeDasharray: '4 3', opacity: 0.6 }} />
+              {P.map((q, i) => <circle key={i} cx={q.x} cy={q.y} r={2.5} style={{ fill: 'var(--bond)', opacity: 0.6 }} />)}
+              <rect x={tip.x + 10} y={tip.y - 28} width={12 + 8 * live.chain.text.length} height={20} rx={4} style={{ fill: 'var(--canvas-bg)', stroke: 'var(--bond)', strokeWidth: 1 }} />
+              <text x={tip.x + 16} y={tip.y - 18} {...LTR} dominantBaseline="central" fontSize={12} style={{ fill: 'var(--atom-label)', fontFamily: 'inherit' }}>{live.chain.text}</text>
+            </g>
+          );
+        })()}
+        {live?.rect && (() => {
+          const A = S(live.rect.a), B = S(live.rect.b);
+          return <rect x={Math.min(A.x, B.x)} y={Math.min(A.y, B.y)} width={Math.abs(A.x - B.x)} height={Math.abs(A.y - B.y)} style={{ fill: 'var(--selection)', fillOpacity: 0.12, stroke: 'var(--selection)', strokeDasharray: '4 3' }} />;
+        })()}
+      </svg>
+      {editBox && (() => {
+        const pos = S({ x: editBox.x, y: editBox.y });
+        const sw = Math.max(80, editBox.w * scale);
+        const lines = G.wrapText(editBox.text || ' ', editBox.w * PX_PER_UNIT, editBox.fontSize, editBox.bold);
+        const tfs = editBox.fontSize * zoom;
+        const sh = Math.max(tfs * 1.6, (lines.length + 0.3) * tfs * G.TEXT_LINE_HEIGHT) + 6;
         return (
-          <g style={{ pointerEvents: 'none' }}>
-            <polyline points={P.map((q) => `${q.x},${q.y}`).join(' ')} style={{ ...stroke, fill: 'none', strokeLinejoin: 'round', strokeDasharray: '4 3', opacity: 0.6 }} />
-            {P.map((q, i) => <circle key={i} cx={q.x} cy={q.y} r={2.5} style={{ fill: 'var(--bond)', opacity: 0.6 }} />)}
-            <rect x={tip.x + 10} y={tip.y - 28} width={12 + 8 * live.chain.text.length} height={20} rx={4} style={{ fill: 'var(--canvas-bg)', stroke: 'var(--bond)', strokeWidth: 1 }} />
-            <text x={tip.x + 16} y={tip.y - 18} {...LTR} dominantBaseline="central" fontSize={12} style={{ fill: 'var(--atom-label)', fontFamily: 'inherit' }}>{live.chain.text}</text>
-          </g>
+          <textarea
+            ref={(el) => {
+              if (el && !taFocused.current) {
+                taFocused.current = true;
+                el.focus();
+                const len = el.value.length;
+                try { el.setSelectionRange(len, len); } catch { /* ignore */ }
+              }
+            }}
+            className="canvas-text-edit"
+            aria-label="Text"
+            dir="ltr"
+            value={editBox.text}
+            onChange={(e) => setEditBox((b) => (b ? { ...b, text: e.target.value } : null))}
+            onBlur={() => finishEdit(false)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                finishEdit(true);
+              }
+            }}
+            style={{
+              left: pos.x,
+              top: pos.y,
+              width: sw,
+              minHeight: sh,
+              fontSize: tfs,
+              lineHeight: G.TEXT_LINE_HEIGHT,
+              fontWeight: editBox.bold ? 600 : 400,
+              textAlign: editBox.align ?? 'left',
+              color: editBox.color ?? 'var(--atom-label)',
+            }}
+          />
         );
       })()}
-      {live?.rect && (() => {
-        const A = S(live.rect.a), B = S(live.rect.b);
-        return <rect x={Math.min(A.x, B.x)} y={Math.min(A.y, B.y)} width={Math.abs(A.x - B.x)} height={Math.abs(A.y - B.y)} style={{ fill: 'var(--selection)', fillOpacity: 0.12, stroke: 'var(--selection)', strokeDasharray: '4 3' }} />;
-      })()}
-    </svg>
+    </>
   );
 }

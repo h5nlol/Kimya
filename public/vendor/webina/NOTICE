@@ -1,0 +1,6 @@
+Webina 1.0.5 (AutoDock Vina 1.2.3 compiled to WebAssembly)
+Copyright 2020-2023 Jacob D. Durrant (Durrant Lab, University of Pittsburgh)
+AutoDock Vina Copyright (c) The Scripps Research Institute
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+Source: https://github.com/durrantlab/webina (commit master, src/Webina/)
+Reference: Kochnev Y, Hellemann E, Cassidy KC, Durrant JD. Webina: an open-source library and web app that runs AutoDock Vina entirely in the web browser. Bioinformatics. 2020;36(16):4513-4515. doi:10.1093/bioinformatics/btaa579

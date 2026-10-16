@@ -20,7 +20,7 @@ export function ToolButton({ def, active, onClick, size = 18 }: { def: ToolDef; 
 }
 
 export function ActionButtons({ state, dispatch, withHistory = true, size = 18 }: Props & { withHistory?: boolean; size?: number }) {
-  const hasSel = state.selection.atoms.length + state.selection.bonds.length > 0;
+  const hasSel = state.selection.atoms.length + state.selection.bonds.length + (state.selection.objects?.length ?? 0) > 0;
   return (
     <>
       {withHistory && (

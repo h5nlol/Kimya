@@ -1,8 +1,8 @@
 // Pure, immutable Doc edit ops. No chemistry here (valence etc. is RDKit, M3).
 import { BOND_LEN } from '../types';
-import type { Atom, Bond, BondStereo, Doc, Template } from '../types';
-import { defaultDirection, polar, polyAt, ringApothem, ringPolygon, ringRadius } from '../sketcher/geometry';
-import type { Pt } from '../sketcher/geometry';
+import type { Atom, Bond, BondStereo, CanvasObject, Doc, ImageObject, Template, TextObject } from '../types';
+import { defaultDirection, objectBox, polar, polyAt, ringApothem, ringPolygon, ringRadius } from '../sketcher/geometry';
+import type { HandleDir, Pt } from '../sketcher/geometry';
 
 export const emptyDoc = (): Doc => ({ atoms: [], bonds: [], nextId: 1 });
 
@@ -60,22 +60,31 @@ export function translateAtoms(doc: Doc, ids: number[], dx: number, dy: number):
   return { ...doc, atoms: doc.atoms.map((a) => (s.has(a.id) ? { ...a, x: a.x + dx, y: a.y + dy } : a)) };
 }
 
-/** Fragment: the given atoms plus the bonds between them. */
-export function subDoc(doc: Doc, ids: number[]): Doc {
-  const s = new Set(ids);
-  return { atoms: doc.atoms.filter((a) => s.has(a.id)), bonds: doc.bonds.filter((b) => s.has(b.a) && s.has(b.b)), nextId: doc.nextId };
+/** Fragment: the given atoms plus the bonds between them, and any requested objects. */
+export function subDoc(doc: Doc, ids: number[], objectIds: number[] = []): Doc {
+  const s = new Set(ids), os = new Set(objectIds);
+  const objects = (doc.objects ?? []).filter((o) => os.has(o.id));
+  return {
+    atoms: doc.atoms.filter((a) => s.has(a.id)),
+    bonds: doc.bonds.filter((b) => s.has(b.a) && s.has(b.b)),
+    nextId: doc.nextId,
+    ...(objects.length ? { objects } : {}),
+  };
 }
 
 /** Appends frag (shifted by dx,dy) with fresh ids; returns the new ids. */
-export function mergeDoc(doc: Doc, frag: Doc, dx = 0, dy = 0): { doc: Doc; atomIds: number[]; bondIds: number[] } {
+export function mergeDoc(doc: Doc, frag: Doc, dx = 0, dy = 0): { doc: Doc; atomIds: number[]; bondIds: number[]; objectIds: number[] } {
   let next = doc.nextId;
   const map = new Map<number, number>();
   const atoms = frag.atoms.map((a) => { map.set(a.id, next); return { ...a, id: next++, x: a.x + dx, y: a.y + dy }; });
   const bonds = frag.bonds.map((b) => ({ ...b, id: next++, a: map.get(b.a)!, b: map.get(b.b)! }));
+  const objects = (frag.objects ?? []).map((o) => ({ ...o, id: next++, x: o.x + dx, y: o.y + dy }));
+  const allObjects = [...(doc.objects ?? []), ...objects];
   return {
-    doc: { atoms: [...doc.atoms, ...atoms], bonds: [...doc.bonds, ...bonds], nextId: next },
+    doc: { atoms: [...doc.atoms, ...atoms], bonds: [...doc.bonds, ...bonds], nextId: next, ...(allObjects.length ? { objects: allObjects } : {}) },
     atomIds: atoms.map((a) => a.id),
     bondIds: bonds.map((b) => b.id),
+    objectIds: objects.map((o) => o.id),
   };
 }
 
@@ -231,3 +240,167 @@ export function rotate90(doc: Doc, ids: number[]): Doc {
   const c = centroid(sel);
   return { ...doc, atoms: doc.atoms.map((a) => (s.has(a.id) ? { ...a, x: c.x - (a.y - c.y), y: c.y + (a.x - c.x) } : a)) };
 }
+
+// ---- free canvas objects (ChemSketch Draw mode subset: Text + Picture) ----
+
+export const DEFAULT_TEXT_W = 4.5;
+export const DEFAULT_FONT_SIZE = 15;
+const MIN_TEXT_W = 1.0;
+const MIN_IMG_SIZE = 0.4;
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** Add any CanvasObject (sharing doc.nextId with atoms and bonds). */
+export function addObject(doc: Doc, obj: Omit<TextObject, 'id'> | Omit<ImageObject, 'id'>): { doc: Doc; id: number } {
+  const id = doc.nextId;
+  const item = { ...obj, id } as CanvasObject;
+  return { doc: { ...doc, objects: [...(doc.objects ?? []), item], nextId: id + 1 }, id };
+}
+
+export function addText(
+  doc: Doc, x: number, y: number, text = '',
+  opts?: Partial<Pick<TextObject, 'w' | 'fontSize' | 'bold' | 'align' | 'color'>>,
+): { doc: Doc; id: number } {
+  return addObject(doc, {
+    kind: 'text', x, y,
+    w: Math.max(MIN_TEXT_W, opts?.w ?? DEFAULT_TEXT_W),
+    text,
+    fontSize: clamp(opts?.fontSize ?? DEFAULT_FONT_SIZE, 6, 200),
+    ...(opts?.bold ? { bold: opts.bold } : {}),
+    ...(opts?.align ? { align: opts.align } : {}),
+    ...(opts?.color ? { color: opts.color } : {}),
+  });
+}
+
+export function addImage(doc: Doc, x: number, y: number, w: number, h: number, src: string, name?: string): { doc: Doc; id: number } {
+  return addObject(doc, {
+    kind: 'image', x, y,
+    w: Math.max(MIN_IMG_SIZE, w),
+    h: Math.max(MIN_IMG_SIZE, h),
+    src,
+    ...(name ? { name } : {}),
+  });
+}
+
+/** Update fields on a TextObject (clamps fontSize to 6–200; removes color when set to undefined). */
+export function updateText(doc: Doc, id: number, patch: Partial<Omit<TextObject, 'id' | 'kind'>>): Doc {
+  if (!doc.objects?.length) return doc;
+  let changed = false;
+  const objects = doc.objects.map((o) => {
+    if (o.id !== id || o.kind !== 'text') return o;
+    const next: TextObject = { ...o, ...patch };
+    if (patch.fontSize !== undefined) next.fontSize = clamp(Math.round(patch.fontSize), 6, 200);
+    if (patch.w !== undefined) next.w = Math.max(MIN_TEXT_W, patch.w);
+    if ('color' in patch && !patch.color) delete next.color;
+    if (
+      next.x === o.x && next.y === o.y && next.w === o.w && next.text === o.text &&
+      next.fontSize === o.fontSize && next.bold === o.bold && next.align === o.align && next.color === o.color
+    ) return o;
+    changed = true;
+    return next;
+  });
+  return changed ? { ...doc, objects } : doc;
+}
+
+export function deleteObjects(doc: Doc, ids: number[]): Doc {
+  if (!ids.length || !doc.objects?.length) return doc;
+  const s = new Set(ids);
+  const objects = doc.objects.filter((o) => !s.has(o.id));
+  if (objects.length === doc.objects.length) return doc;
+  return { ...doc, objects };
+}
+
+export function translateObjects(doc: Doc, ids: number[], dx: number, dy: number): Doc {
+  if (!ids.length || !doc.objects?.length || (!dx && !dy)) return doc;
+  const s = new Set(ids);
+  let changed = false;
+  const objects = doc.objects.map((o) => {
+    if (!s.has(o.id)) return o;
+    changed = true;
+    return { ...o, x: o.x + dx, y: o.y + dy };
+  });
+  return changed ? { ...doc, objects } : doc;
+}
+
+/**
+ * Resize a canvas object by dragging one of its 8 handles by (dx, dy) in model units.
+ * - Images: corners keep aspect ratio (unless `freeAspect` / Shift), sides stretch.
+ * - Text: side handles change wrap width `w`; corner handles scale `fontSize` proportionally (6–200 px) and `w` with it.
+ */
+export function resizeObject(doc: Doc, id: number, handle: HandleDir, dx: number, dy: number, freeAspect = false): Doc {
+  if (!doc.objects?.length) return doc;
+  const idx = doc.objects.findIndex((o) => o.id === id);
+  if (idx < 0) return doc;
+  const o = doc.objects[idx];
+  const isCorner = handle.length === 2;
+  const hasW = handle.includes('w'), hasE = handle.includes('e'), hasN = handle.includes('n'), hasS = handle.includes('s');
+
+  let updated: CanvasObject = o;
+  if (o.kind === 'image') {
+    const ar = o.h > 0 ? o.w / o.h : 1;
+    let w = o.w, h = o.h;
+    if (hasE) w = Math.max(MIN_IMG_SIZE, o.w + dx);
+    if (hasW) w = Math.max(MIN_IMG_SIZE, o.w - dx);
+    if (hasS) h = Math.max(MIN_IMG_SIZE, o.h + dy);
+    if (hasN) h = Math.max(MIN_IMG_SIZE, o.h - dy);
+    if (isCorner && !freeAspect) {
+      const sx = w / (o.w || 1), sy = h / (o.h || 1);
+      const scale = Math.abs(dx / (o.w || 1)) >= Math.abs(dy / (o.h || 1)) ? sx : sy;
+      w = Math.max(MIN_IMG_SIZE, o.w * scale);
+      h = Math.max(MIN_IMG_SIZE, w / ar);
+    }
+    const x = hasW ? o.x + (o.w - w) : o.x;
+    const y = hasN ? o.y + (o.h - h) : o.y;
+    updated = { ...o, x, y, w, h };
+  } else {
+    const box = objectBox(o);
+    if (!isCorner) {
+      let w = o.w;
+      if (hasE) w = Math.max(MIN_TEXT_W, o.w + dx);
+      else if (hasW) w = Math.max(MIN_TEXT_W, o.w - dx);
+      else if (hasS) w = Math.max(MIN_TEXT_W, o.w + dy);
+      else if (hasN) w = Math.max(MIN_TEXT_W, o.w - dy);
+      const x = hasW ? o.x + (o.w - w) : o.x;
+      updated = { ...o, x, w };
+    } else {
+      const wRaw = Math.max(0.2, hasE ? o.w + dx : o.w - dx);
+      const hRaw = Math.max(0.2, hasS ? box.h + dy : box.h - dy);
+      const sx = wRaw / (o.w || 1), sy = hRaw / (box.h || 1);
+      const ratio = Math.abs(dx / (o.w || 1)) >= Math.abs(dy / (box.h || 1)) ? sx : sy;
+      const fontSize = clamp(Math.round(o.fontSize * ratio), 6, 200);
+      const k = fontSize / (o.fontSize || 1);
+      const w = Math.max(MIN_TEXT_W, o.w * k);
+      const h = box.h * k;
+      const x = hasW ? o.x + (o.w - w) : o.x;
+      const y = hasN ? o.y + (box.h - h) : o.y;
+      updated = { ...o, x, y, w, fontSize };
+    }
+  }
+  const objects = [...doc.objects];
+  objects[idx] = updated;
+  return { ...doc, objects };
+}
+
+/** Edit › Bring to Front: move the given object ids to the end of `doc.objects`. */
+export function bringToFront(doc: Doc, ids: number[]): Doc {
+  if (!ids.length || (doc.objects?.length ?? 0) < 2) return doc;
+  const s = new Set(ids);
+  const rest = doc.objects!.filter((o) => !s.has(o.id));
+  const picked = doc.objects!.filter((o) => s.has(o.id));
+  if (!picked.length || !rest.length) return doc;
+  const objects = [...rest, ...picked];
+  if (objects.every((o, i) => o.id === doc.objects![i].id)) return doc;
+  return { ...doc, objects };
+}
+
+/** Edit › Send to Back: move the given object ids to the start of `doc.objects`. */
+export function sendToBack(doc: Doc, ids: number[]): Doc {
+  if (!ids.length || (doc.objects?.length ?? 0) < 2) return doc;
+  const s = new Set(ids);
+  const picked = doc.objects!.filter((o) => s.has(o.id));
+  const rest = doc.objects!.filter((o) => !s.has(o.id));
+  if (!picked.length || !rest.length) return doc;
+  const objects = [...picked, ...rest];
+  if (objects.every((o, i) => o.id === doc.objects![i].id)) return doc;
+  return { ...doc, objects };
+}
+
