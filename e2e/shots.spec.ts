@@ -1,4 +1,4 @@
-import { test, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -54,7 +54,7 @@ test('draw', async ({ page }, testInfo) => {
       const cy = box.y + box.height / 2;
 
       // Zigzag chain of 6 carbons: 5 bonds of 40px, alternating +30 / -30 degrees.
-      const bond = 40;
+      const bond = 50;
       const angle = (30 * Math.PI) / 180;
       const points: { x: number; y: number }[] = [{ x: cx, y: cy }];
       for (let i = 1; i <= 5; i++) {
@@ -92,10 +92,10 @@ test('rings', async ({ page }, testInfo) => {
     await page.waitForTimeout(1500);
     const box = await findCanvasBox(page);
     if (box) {
-      const cx = box.x + box.width / 2 - 40, cy = box.y + box.height / 2;
+      const cx = box.x + box.width / 2 - 50, cy = box.y + box.height / 2;
       await page.getByRole('button', { name: 'Benzene' }).first().click();
       await page.mouse.click(cx, cy);                         // free benzene, pointy-top, centred here
-      await page.mouse.click(cx + 40 * Math.cos(Math.PI / 6), cy); // right bond → fuse
+      await page.mouse.click(cx + 50 * Math.cos(Math.PI / 6), cy); // right bond → fuse
       await page.waitForTimeout(300);
       await page.screenshot({ path: shotPath(testInfo, '03-naphthalene') });
       await page.keyboard.press('F5');
@@ -232,79 +232,98 @@ test('colors', async ({ page }, testInfo) => {
   await page.screenshot({ path: shotPath(testInfo, '12-jmol-3d'), fullPage: false });
 });
 
-// Q1: canvas objects — add text box, resize it, paste a tiny PNG, screenshot step '13-objects'
+// Q1: canvas objects: text caption + resize + pasted picture beside aspirin; asserts the objects really exist before the shot
 test('canvas-objects', async ({ page }, testInfo) => {
   await page.addInitScript(() => {
-    try {
-      localStorage.setItem('kimya.tutorial', 'skipped');
-    } catch {
-      // Storage blocked: the tutorial may show, screenshots still run.
-    }
+    try { localStorage.setItem('kimya.tutorial', 'skipped'); } catch { /* storage blocked: the tutorial may show */ }
   });
-  try {
-    await page.goto('/');
-    await page.waitForTimeout(2000);
+  const phone = testInfo.project.name.startsWith('phone');
+  await page.goto('/');
+  await page.waitForTimeout(2000);
+  await pasteText(page, 'CC(=O)Oc1ccccc1C(=O)O');
+  await page.waitForTimeout(600);
 
-    // Paste aspirin first so the canvas has structure + caption
-    await pasteText(page, 'CC(=O)Oc1ccccc1C(=O)O');
-    await page.waitForTimeout(600);
+  const box = (await findCanvasBox(page))!;
+  expect(box).toBeTruthy();
+  await page.getByRole('button', { name: 'Text', exact: true }).first().click();
+  const tx = box.x + (phone ? 40 : box.width / 2 - 80), ty = box.y + 70;
+  if (phone) await page.touchscreen.tap(tx, ty); else await page.mouse.click(tx, ty);
+  await expect(page.locator('textarea.canvas-text-edit')).toBeFocused();
+  await page.keyboard.type('Aspirin — 180.16 g/mol');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-object-kind="text"]')).toContainText('Aspirin');
 
-    const box = await findCanvasBox(page);
-    if (box) {
-      // 1. Select Text tool
-      const textBtn = page.getByRole('button', { name: 'Text', exact: true }).first();
-      if ((await textBtn.count()) > 0) {
-        await textBtn.click();
-      } else {
-        await page.keyboard.press('t');
-      }
-      await page.waitForTimeout(200);
+  // widen the box by dragging its east handle
+  const before = (await page.locator('[data-object-kind="text"]').boundingBox())!;
+  const h = (await page.locator('rect[data-handle="e"]').boundingBox())!;
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(h.x + h.width / 2 + 60, h.y + h.height / 2, { steps: 5 });
+  await page.mouse.up();
+  const after = (await page.locator('[data-object-kind="text"]').boundingBox())!;
+  expect(after.width).toBeGreaterThan(before.width);
 
-      // Click above the molecule to add text box
-      const tx = box.x + box.width / 2 - 80;
-      const ty = box.y + 70;
-      await page.mouse.click(tx, ty);
-      await page.waitForTimeout(200);
-
-      // Type text into the textarea
-      await page.keyboard.type('Aspirin — 180.16 g/mol');
-      await page.waitForTimeout(200);
-
-      // Finish editing (press Escape or click outside)
-      await page.keyboard.press('Escape');
-      await page.waitForTimeout(300);
-
-      // 2. Resize it via handle
-      const handle = page.locator('rect[data-handle="se"]').or(page.locator('rect[data-handle="e"]')).first();
-      if ((await handle.count()) > 0) {
-        const hb = await handle.boundingBox();
-        if (hb) {
-          const hx = hb.x + hb.width / 2;
-          const hy = hb.y + hb.height / 2;
-          await page.mouse.move(hx, hy);
-          await page.mouse.down();
-          await page.mouse.move(hx + 40, hy + 20, { steps: 5 });
-          await page.mouse.up();
-          await page.waitForTimeout(300);
-        }
-      }
-
-      // 3. Paste a tiny PNG via a synthetic paste event with a File in DataTransfer
-      await page.evaluate(() => {
-        const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
-        const bin = atob(pngBase64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        const file = new File([bytes], 'sample.png', { type: 'image/png' });
-        const dt = new DataTransfer();
-        dt.items.add(file);
-        window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true }));
-      });
-      await page.waitForTimeout(800);
-    }
-  } catch {
-    // Missing UI: still take the screenshot.
-  }
+  // paste a tiny PNG via a synthetic paste event with a File in the DataTransfer
+  await page.evaluate(() => {
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+    const bin = atob(pngBase64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const dt = new DataTransfer();
+    dt.items.add(new File([bytes], 'sample.png', { type: 'image/png' }));
+    window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await expect(page.locator('[data-object-kind="image"]')).toHaveCount(1);
+  await page.waitForTimeout(300);
   await page.screenshot({ path: shotPath(testInfo, '13-objects'), fullPage: false });
 });
 
+// Q4: benzene at 100% (50 px bonds), ChemSpider-style hover outlines (atom ring, bond capsule, label box) and selection.
+// Mouse moves work on the phone project too (CDP mouse events), so hover is captured there as well.
+test('q4-drawing', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    try { localStorage.setItem('kimya.tutorial', 'skipped'); } catch { /* storage blocked: the tutorial may show */ }
+  });
+  await page.goto('/');
+  await page.waitForTimeout(2500); // RDKit, for the implicit-H labels
+  const box = (await findCanvasBox(page))!;
+  expect(box).toBeTruthy();
+  const cx = Math.round(box.x + box.width / 2), cy = Math.round(box.y + box.height / 2);
+  const L = 50, clip = { x: cx - 130, y: cy - 190, width: 260, height: 300 };
+  const shot = (step: string) => page.screenshot({ path: shotPath(testInfo, step), clip });
+
+  await page.getByRole('button', { name: 'Benzene' }).first().click();
+  await page.mouse.click(cx, cy);                    // pointy-top benzene centred here
+  await page.keyboard.press('Escape');
+  await page.mouse.move(box.x + 8, box.y + 8);
+  await page.waitForTimeout(200);
+  await shot('q4-1-benzene');
+
+  await page.mouse.move(cx, cy - L, { steps: 4 });   // top atom
+  await page.waitForTimeout(150);
+  await shot('q4-2-hover-atom');
+
+  await page.mouse.move(cx + (L * Math.cos(Math.PI / 6)) / 2, cy - L * 0.75, { steps: 4 }); // middle of the top-right bond
+  await page.waitForTimeout(150);
+  await shot('q4-3-hover-bond');
+
+  await page.mouse.move(box.x + 8, box.y + 8);
+  await page.keyboard.press('Control+a');
+  await page.waitForTimeout(200);
+  await shot('q4-4-selected');
+  await page.mouse.click(box.x + 8, box.y + 8);     // deselect
+
+  // a methyl on the top atom → "CH3" label, hover it
+  await page.getByRole('button', { name: 'Draw Normal' }).first().click();
+  await page.mouse.click(cx, cy - L);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(500);
+  const labels = await page.locator('svg[data-canvas] text').allTextContents();
+  expect(labels.join('')).toContain('H');
+  await page.mouse.move(cx, cy - 2 * L, { steps: 4 });
+  await page.waitForTimeout(150);
+  await shot('q4-5-hover-ch3');
+  await page.mouse.move(cx + 3, cy - 1.45 * L, { steps: 4 }); // the C–CH3 bond
+  await page.waitForTimeout(150);
+  await shot('q4-6-hover-methyl-bond');
+});

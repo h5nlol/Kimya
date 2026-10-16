@@ -3,7 +3,8 @@ import type { Dispatch } from 'react';
 import { BOND_LEN, PX_PER_UNIT } from '../types';
 import type { Action, AppState, Doc, View } from '../types';
 import { liveView } from '../sketcher/Canvas';
-import { addImage, mergeDoc, subDoc } from '../chem/model';
+import { addImage, hasContent, mergeDoc, subDoc } from '../chem/model';
+import { strokeBox } from '../sketcher/pen';
 import { cleanDoc, docToSmiles, parseStructure, rdkitReady } from '../chem/ops';
 import { getRDKit } from '../chem/rdkit';
 import { objectBox } from '../sketcher/geometry';
@@ -32,13 +33,18 @@ const currentView = (state: AppState): View => liveView.get?.() ?? state.view;
 
 type Box = { x0: number; y0: number; x1: number; y1: number };
 function bounds(doc: Doc): Box | null {
-  if (!doc.atoms.length && !(doc.objects?.length)) return null;
+  if (!hasContent(doc)) return null;
   const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
   for (const a of doc.atoms) { b.x0 = Math.min(b.x0, a.x); b.x1 = Math.max(b.x1, a.x); b.y0 = Math.min(b.y0, a.y); b.y1 = Math.max(b.y1, a.y); }
   for (const o of doc.objects ?? []) {
     const ob = objectBox(o);
     b.x0 = Math.min(b.x0, ob.x); b.x1 = Math.max(b.x1, ob.x + ob.w);
     b.y0 = Math.min(b.y0, ob.y); b.y1 = Math.max(b.y1, ob.y + ob.h);
+  }
+  for (const s of doc.strokes ?? []) {
+    const sb = strokeBox(s);
+    b.x0 = Math.min(b.x0, sb.x0); b.x1 = Math.max(b.x1, sb.x1);
+    b.y0 = Math.min(b.y0, sb.y0); b.y1 = Math.max(b.y1, sb.y1);
   }
   return b;
 }
@@ -89,6 +95,20 @@ export function insertDoc(state: AppState, dispatch: Dispatch<Action>, parsed: D
   const pad = Math.min(FIT_PAD, w / 6, h / 6);
   if (sx0 >= pad && sx1 <= w - pad && sy0 >= pad && sy1 <= h - pad) return;
   if (sx1 - sx0 > w - 2 * pad || sy1 - sy0 > h - 2 * pad) { fitView({ ...state, doc: r.doc }, dispatch); return; }
+  const dx = sx0 < pad ? pad - sx0 : sx1 > w - pad ? w - pad - sx1 : 0;
+  const dy = sy0 < pad ? pad - sy0 : sy1 > h - pad ? h - pad - sy1 : 0;
+  dispatch({ type: 'setView', view: { ...v, x: v.x + dx, y: v.y + dy } });
+}
+
+/** Pan (or, if it cannot fit, fit everything) so the model-space box `b` is on screen. `all` = the doc to fit when panning is not enough. */
+function reveal(state: AppState, dispatch: Dispatch<Action>, b: Box, all: Doc): void {
+  const { w, h } = canvasSize();
+  if (!w || !h) return;
+  const v = currentView(state), k = PX_PER_UNIT * v.zoom;
+  const sx0 = v.x + b.x0 * k, sx1 = v.x + b.x1 * k, sy0 = v.y + b.y0 * k, sy1 = v.y + b.y1 * k;
+  const pad = Math.min(FIT_PAD, w / 6, h / 6);
+  if (sx0 >= pad && sx1 <= w - pad && sy0 >= pad && sy1 <= h - pad) return;
+  if (sx1 - sx0 > w - 2 * pad || sy1 - sy0 > h - 2 * pad) { fitView({ ...state, doc: all }, dispatch); return; }
   const dx = sx0 < pad ? pad - sx0 : sx1 > w - pad ? w - pad - sx1 : 0;
   const dy = sy0 < pad ? pad - sy0 : sy1 > h - pad ? h - pad - sy1 : 0;
   dispatch({ type: 'setView', view: { ...v, x: v.x + dx, y: v.y + dy } });
@@ -149,6 +169,7 @@ export async function insertImageObject(
     }
     const r = addImage(state.doc, tx, ty, img.w, img.h, img.src, img.name);
     dispatch({ type: 'commit', doc: r.doc, selection: { atoms: [], bonds: [], objects: [r.id] } });
+    reveal(state, dispatch, { x0: tx, y0: ty, x1: tx + img.w, y1: ty + img.h }, r.doc); // it may have been placed beside the drawing, off screen
     return { id: r.id, ...(img.warn ? { warn: img.warn } : {}) };
   } catch {
     return null;

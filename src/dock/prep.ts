@@ -1,83 +1,64 @@
-// Molecular docking preparation (Ligand & Receptor PDBQT generation, box calculation, torsion tree)
-// Pure TypeScript (MIT-compatible, no GPL code). Spec: P5. Docking.
+// Docking preparation: structure parsing (PDB + mmCIF), box, receptor PDBQT (polar H), ligand PDBQT (typing + torsion tree).
+// Pure TypeScript; the only engine dependencies are the OpenChemLib conformer (embed3d) and RDKit aromaticity.
+// Vina ignores partial charges, so every PDBQT charge column is 0.000 (SPEC P5).
 
-import type { Doc } from '../types';
-import { docToMolblock } from '../chem/molfile';
+import type { Doc, Mol3D } from '../types';
 import { largestFragment } from '../chem/adme';
-import { molblockTo3D } from '../chem/ocl3d';
-import type { DockingAtom, DockingBox } from './types';
+import { embed3d } from '../chem/embed3d';
+import { getRDKit } from '../chem/rdkit';
+import type { DockingAtom, DockingBox, LigandPrep, ReceptorAtom, ReceptorPrep, RefLigand } from './types';
 import {
   type InputAtom,
   type Vec3,
   generateResiduePolarH,
   getReceptorAdType,
-  STANDARD_RESIDUES,
   METAL_RESIDUES,
+  STANDARD_RESIDUES,
   vDist,
 } from './templates';
+import { graphFromCoords } from './rmsd';
 
-/**
- * Compute docking grid box from ligand coordinates:
- * - Co-crystal ligand's bounding box + 4.5 Å padding per face
- * - Each dimension clamped to 16.0 – 26.0 Å (SPEC line 339)
- */
-export function computeDockingBox(
-  coords: Array<{ x: number; y: number; z: number }>,
-  padding = 4.5
-): DockingBox {
-  if (coords.length === 0) {
-    return { center: [0, 0, 0], size: [20, 20, 20] };
+/** AutoDock types this Webina build accepts. It crashes (opaque C++ exception) on anything else, and metal/halogen names are case-sensitive. */
+export const VINA_AD_TYPES = new Set([
+  'C', 'A', 'N', 'NA', 'OA', 'SA', 'S', 'HD', 'P', 'F', 'Cl', 'Br', 'I', 'Zn', 'Mg', 'Mn', 'Ca', 'Fe',
+]);
+
+/** Throw a readable error if a PDBQT contains an atom type Vina would crash on. */
+export function assertVinaTypes(pdbqt: string, what: string): void {
+  for (const line of pdbqt.split('\n')) {
+    if (!line.startsWith('ATOM') && !line.startsWith('HETATM')) continue;
+    const t = line.substring(77, 79).trim();
+    if (!VINA_AD_TYPES.has(t)) throw new Error(`${what}: atom type "${t}" is not supported by the docking engine.`);
   }
-
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minY = Infinity;
-  let maxY = -Infinity;
-  let minZ = Infinity;
-  let maxZ = -Infinity;
-
-  for (const { x, y, z } of coords) {
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
-    if (z < minZ) minZ = z;
-    if (z > maxZ) maxZ = z;
-  }
-
-  const center: [number, number, number] = [
-    Number(((minX + maxX) / 2).toFixed(3)),
-    Number(((minY + maxY) / 2).toFixed(3)),
-    Number(((minZ + maxZ) / 2).toFixed(3)),
-  ];
-
-  const clamp = (val: number) => Math.max(16.0, Math.min(26.0, Number(val.toFixed(1))));
-
-  const size: [number, number, number] = [
-    clamp(maxX - minX + 2 * padding),
-    clamp(maxY - minY + 2 * padding),
-    clamp(maxZ - minZ + 2 * padding),
-  ];
-
-  return { center, size };
 }
 
-/** Distance from a 3D point to an axis-aligned box. */
+/** Padding + clamp from SPEC P5: bounding box of the co-crystal ligand + 4.5 Å per face, each side clamped to 16–26 Å. */
+export function computeDockingBox(coords: Array<{ x: number; y: number; z: number }>, padding = 4.5): DockingBox {
+  if (coords.length === 0) return { center: [0, 0, 0], size: [20, 20, 20] };
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  for (const c of coords) {
+    const p = [c.x, c.y, c.z];
+    for (let k = 0; k < 3; k++) {
+      if (p[k] < lo[k]) lo[k] = p[k];
+      if (p[k] > hi[k]) hi[k] = p[k];
+    }
+  }
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  const clamp = (v: number) => Math.max(16, Math.min(26, Math.round(v * 10) / 10));
+  return {
+    center: [r3((lo[0] + hi[0]) / 2), r3((lo[1] + hi[1]) / 2), r3((lo[2] + hi[2]) / 2)],
+    size: [clamp(hi[0] - lo[0] + 2 * padding), clamp(hi[1] - lo[1] + 2 * padding), clamp(hi[2] - lo[2] + 2 * padding)],
+  };
+}
+
+/** Distance from a point to an axis-aligned box (0 inside). */
 function distPointToBox(pos: Vec3, box: DockingBox): number {
-  const [cx, cy, cz] = box.center;
-  const [sx, sy, sz] = box.size;
-  const hx = sx / 2;
-  const hy = sy / 2;
-  const hz = sz / 2;
-
-  const dx = Math.max(0, Math.abs(pos[0] - cx) - hx);
-  const dy = Math.max(0, Math.abs(pos[1] - cy) - hy);
-  const dz = Math.max(0, Math.abs(pos[2] - cz) - hz);
-
-  return Math.hypot(dx, dy, dz);
+  const d = [0, 1, 2].map((k) => Math.max(0, Math.abs(pos[k] - box.center[k]) - box.size[k] / 2));
+  return Math.hypot(d[0], d[1], d[2]);
 }
 
-/** Format a single PDBQT ATOM record (79 columns standard). */
+/** One PDBQT ATOM record (fixed columns; type in 78-79). Sequence numbers and serials are clipped so the coordinate columns can never shift. */
 export function formatPdbqtAtom(
   recordType: 'ATOM  ' | 'HETATM',
   serial: number,
@@ -89,622 +70,401 @@ export function formatPdbqtAtom(
   y: number,
   z: number,
   charge = 0.0,
-  adType = 'C'
+  adType = 'C',
 ): string {
-  const padSerial = serial.toString().padStart(5, ' ');
-  const padName = name.length === 4 ? name : ` ${name}`.padEnd(4, ' ');
-  const padRes = resName.padEnd(3, ' ').slice(0, 3);
-  const ch = (chain || 'A').slice(0, 1);
-  const padSeq = resSeq.toString().padStart(4, ' ');
-  const xs = x.toFixed(3).padStart(8, ' ');
-  const ys = y.toFixed(3).padStart(8, ' ');
-  const zs = z.toFixed(3).padStart(8, ' ');
-  const occ = '  1.00';
-  const tf = '  0.00';
-  const sign = charge >= 0 ? '+' : '';
-  const qStr = `${sign}${charge.toFixed(3)}`.padStart(6, ' ');
-  const padType = adType.padEnd(2, ' ').slice(0, 2);
-
-  return `${recordType}${padSerial} ${padName} ${padRes} ${ch}${padSeq}    ${xs}${ys}${zs}${occ}${tf}    ${qStr} ${padType}`;
+  const padName = name.length >= 4 ? name.slice(0, 4) : ` ${name}`.padEnd(4, ' ');
+  const f8 = (v: number) => v.toFixed(3).padStart(8, ' ');
+  const q = `${charge >= 0 ? '+' : ''}${charge.toFixed(3)}`.padStart(6, ' ');
+  return (
+    `${recordType}${String(serial).padStart(5, ' ').slice(-5)} ${padName} ${resName.padEnd(3, ' ').slice(0, 3)} ` +
+    `${(chain || 'A').slice(0, 1)}${String(resSeq).padStart(4, ' ').slice(-4)}    ${f8(x)}${f8(y)}${f8(z)}  1.00  0.00    ${q} ${adType.padEnd(2, ' ').slice(0, 2)}`
+  );
 }
 
-/** Parse PDB or mmCIF text to extract standard protein atoms. */
-export function parseProteinAtoms(structureText: string): InputAtom[] {
+/* ------------------------------------------------------------------ parsing */
+
+const num = (s: string | undefined, d = 0) => {
+  const v = parseFloat(s ?? '');
+  return Number.isFinite(v) ? v : d;
+};
+
+function parseCif(text: string): InputAtom[] {
   const atoms: InputAtom[] = [];
-  const lines = structureText.split('\n');
-
-  // Check if mmCIF format
-  if (structureText.includes('_atom_site.') || structureText.startsWith('data_')) {
-    // mmCIF parser
-    let inAtomSite = false;
-    const colNames: string[] = [];
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (trimmed.startsWith('_atom_site.')) {
-        inAtomSite = true;
-        colNames.push(trimmed);
-        continue;
-      }
-      if (inAtomSite) {
-        if (trimmed.startsWith('#') || trimmed.startsWith('loop_') || trimmed.length === 0) {
-          if (colNames.length > 0) inAtomSite = false;
-          continue;
-        }
-        const parts = trimmed.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g);
-        if (!parts || parts.length < colNames.length) continue;
-        const row: Record<string, string> = {};
-        colNames.forEach((c, idx) => { row[c] = parts[idx]; });
-
-        const group = row['_atom_site.group_PDB'] || 'ATOM';
-        const resName = (row['_atom_site.label_comp_id'] || row['_atom_site.auth_comp_id'] || '').replace(/['"]/g, '');
-        const atomName = (row['_atom_site.label_atom_id'] || row['_atom_site.auth_atom_id'] || '').replace(/['"]/g, '');
-        const chain = (row['_atom_site.auth_asym_id'] || row['_atom_site.label_asym_id'] || 'A').replace(/['"]/g, '');
-        const resSeq = parseInt(row['_atom_site.auth_seq_id'] || row['_atom_site.label_seq_id'] || '1', 10);
-        const x = parseFloat(row['_atom_site.Cartn_x'] || '0');
-        const y = parseFloat(row['_atom_site.Cartn_y'] || '0');
-        const z = parseFloat(row['_atom_site.Cartn_z'] || '0');
-        const el = (row['_atom_site.type_symbol'] || atomName.slice(0, 1)).replace(/[^A-Za-z]/g, '').toUpperCase();
-        const id = parseInt(row['_atom_site.id'] || `${atoms.length + 1}`, 10);
-
-        atoms.push({
-          serial: id,
-          name: atomName,
-          resName,
-          chain,
-          resSeq,
-          x,
-          y,
-          z,
-          el,
-          isHet: group === 'HETATM',
-        });
-      }
+  const lines = text.split('\n');
+  let k = 0;
+  while (k < lines.length && !lines[k].startsWith('_atom_site.')) k++;
+  const cols: string[] = [];
+  while (k < lines.length && lines[k].startsWith('_atom_site.')) cols.push(lines[k++].trim().slice(11));
+  if (!cols.length) return atoms;
+  const ix = (...names: string[]) => {
+    for (const n of names) {
+      const i = cols.indexOf(n);
+      if (i >= 0) return i;
     }
-    return atoms;
-  }
-
-  // Standard PDB parser
-  for (const line of lines) {
-    if (!line.startsWith('ATOM  ') && !line.startsWith('HETATM')) continue;
-    const isHet = line.startsWith('HETATM');
-    const serial = parseInt(line.substring(6, 11).trim() || `${atoms.length + 1}`, 10);
-    const name = line.substring(12, 16).trim();
-    const resName = line.substring(17, 20).trim();
-    const chain = line.substring(21, 22).trim() || 'A';
-    const resSeq = parseInt(line.substring(22, 26).trim() || '1', 10);
-    const x = parseFloat(line.substring(30, 38));
-    const y = parseFloat(line.substring(38, 46));
-    const z = parseFloat(line.substring(46, 54));
-    let el = line.length >= 78 ? line.substring(76, 78).trim() : '';
-    if (!el) {
-      el = name.replace(/[^A-Za-z]/g, '').slice(0, 1);
+    return -1;
+  };
+  const I = {
+    grp: ix('group_PDB'), id: ix('id'), name: ix('label_atom_id', 'auth_atom_id'), alt: ix('label_alt_id'),
+    res: ix('label_comp_id', 'auth_comp_id'), chain: ix('auth_asym_id', 'label_asym_id'), seq: ix('auth_seq_id', 'label_seq_id'),
+    ins: ix('pdbx_PDB_ins_code'), x: ix('Cartn_x'), y: ix('Cartn_y'), z: ix('Cartn_z'), el: ix('type_symbol'), model: ix('pdbx_PDB_model_num'),
+  };
+  const unq = (s: string | undefined) => (s ?? '').replace(/^["']|["']$/g, '');
+  const blank = (s: string) => s === '.' || s === '?' || s === '';
+  let model0: string | undefined;
+  const firstAlt = new Map<string, string>();
+  for (; k < lines.length; k++) {
+    const line = lines[k];
+    if (!line || line[0] === '#' || line[0] === '_' || line.startsWith('loop_') || line.startsWith('data_')) break;
+    const t = line.includes('"') || line.includes("'") ? (line.match(/'[^']*'(?=\s|$)|"[^"]*"(?=\s|$)|\S+/g) ?? []) : line.trim().split(/\s+/);
+    if (t.length < cols.length) continue;
+    if (I.model >= 0) {
+      model0 ??= t[I.model];
+      if (t[I.model] !== model0) continue;
     }
-    el = el.toUpperCase();
-
-    atoms.push({ serial, name, resName, chain, resSeq, x, y, z, el, isHet });
+    const name = unq(t[I.name]);
+    const resName = unq(t[I.res]);
+    const chain = unq(t[I.chain]) || 'A';
+    const resSeq = Math.trunc(num(t[I.seq], 1));
+    const ins = I.ins >= 0 && !blank(t[I.ins]) ? t[I.ins] : '';
+    const alt = I.alt >= 0 && !blank(t[I.alt]) ? t[I.alt] : '';
+    if (alt) {
+      const key = `${chain}:${resSeq}${ins}`;
+      const first = firstAlt.get(key) ?? alt;
+      firstAlt.set(key, first);
+      if (alt !== first) continue;
+    }
+    const el = (I.el >= 0 ? unq(t[I.el]) : name.slice(0, 1)).replace(/[^A-Za-z]/g, '').toUpperCase();
+    atoms.push({
+      serial: Math.trunc(num(t[I.id], atoms.length + 1)), name, resName, chain, resSeq, ins,
+      x: num(t[I.x]), y: num(t[I.y]), z: num(t[I.z]), el, isHet: t[I.grp] === 'HETATM',
+    });
   }
-
   return atoms;
 }
 
+function parsePdb(text: string): InputAtom[] {
+  const atoms: InputAtom[] = [];
+  const firstAlt = new Map<string, string>();
+  for (const line of text.split('\n')) {
+    if (line.startsWith('ENDMDL')) break; // first model only
+    const isHet = line.startsWith('HETATM');
+    if (!isHet && !line.startsWith('ATOM  ')) continue;
+    const name = line.substring(12, 16).trim();
+    const chain = line.substring(21, 22).trim() || 'A';
+    const resSeq = Math.trunc(num(line.substring(22, 26), 1));
+    const ins = line.substring(26, 27).trim();
+    const alt = line.substring(16, 17).trim();
+    if (alt) {
+      const key = `${chain}:${resSeq}${ins}`;
+      const first = firstAlt.get(key) ?? alt;
+      firstAlt.set(key, first);
+      if (alt !== first) continue;
+    }
+    const el = (line.substring(76, 78).trim() || name.replace(/[^A-Za-z]/g, '').slice(0, 1)).toUpperCase();
+    atoms.push({
+      serial: Math.trunc(num(line.substring(6, 11), atoms.length + 1)), name, resName: line.substring(17, 20).trim(), chain, resSeq, ins,
+      x: num(line.substring(30, 38)), y: num(line.substring(38, 46)), z: num(line.substring(46, 54)), el, isHet,
+    });
+  }
+  return atoms;
+}
+
+/** PDB or mmCIF text → atoms of the first model, first alternate location only. */
+export function parseProteinAtoms(structureText: string): InputAtom[] {
+  return structureText.includes('_atom_site.') ? parseCif(structureText) : parsePdb(structureText);
+}
+
+/* ----------------------------------------------------------------- receptor */
+
+const atomsOf = (s: string | InputAtom[]) => (typeof s === 'string' ? parseProteinAtoms(s) : s);
+const resKey = (a: InputAtom) => `${a.chain}:${a.resSeq}${a.ins ?? ''}`;
+
 /**
- * Receptor Preparation:
- * - Protein chains only (standard amino acids + metal ions ZN, MG, MN, FE, CA)
- * - Drops waters, buffers, spectator ligands
- * - Cropped to residues within 12 Å of the box for speed (SPEC line 338)
- * - Adds polar H (D6)
- * - Assigns AutoDock 4 atom types
+ * Receptor: protein chains (+ single-ion metals), no waters / ligands / hydrogens, polar H added from residue templates (D6),
+ * cropped to residues with any atom within `cropRadius` Å of the box.
  */
-export function pdbToReceptorPdbqt(
-  structureText: string,
-  box?: DockingBox,
-  cropRadius = 12.0
-): { pdbqt: string; atomCount: number; residueCount: number } {
-  const allAtoms = parseProteinAtoms(structureText);
-
-  // Group protein atoms by residue
-  type ResKey = string; // chain:resSeq
-  const residueMap = new Map<ResKey, InputAtom[]>();
-  const metalAtoms: InputAtom[] = [];
-
-  for (const at of allAtoms) {
-    const res = at.resName.toUpperCase();
-    if (METAL_RESIDUES.has(res) || METAL_RESIDUES.has(at.el)) {
-      metalAtoms.push(at);
-      continue;
-    }
+export function prepareReceptor(structure: string | InputAtom[], box?: DockingBox, cropRadius = 12): ReceptorPrep {
+  const all = atomsOf(structure);
+  const residues = new Map<string, InputAtom[]>();
+  const metals: InputAtom[] = [];
+  for (const a of all) {
+    if (a.el === 'H' || a.el === 'D') continue;
+    const res = a.resName.toUpperCase();
+    if (a.isHet && METAL_RESIDUES.has(res) && a.el === res) { metals.push(a); continue; }
     if (!STANDARD_RESIDUES.has(res)) continue;
-    // Drop existing hydrogens in crystal (since standard X-ray has none, or incomplete/mixed)
-    if (at.el === 'H') continue;
-
-    const key: ResKey = `${at.chain}:${at.resSeq}`;
-    const list = residueMap.get(key) ?? [];
-    list.push(at);
-    residueMap.set(key, list);
+    const key = resKey(a);
+    const list = residues.get(key);
+    if (list) list.push(a); else residues.set(key, [a]);
   }
 
-  // Filter residues by distance to box if box is provided
-  const retainedResidues = new Map<ResKey, InputAtom[]>();
-  for (const [key, resAtoms] of residueMap) {
-    if (!box) {
-      retainedResidues.set(key, resAtoms);
-      continue;
-    }
-    // Check if any atom of the residue is within cropRadius of the box
-    const close = resAtoms.some((a) => distPointToBox([a.x, a.y, a.z], box) <= cropRadius);
-    if (close) {
-      retainedResidues.set(key, resAtoms);
-    }
+  // Residues in chain order; the predecessor of each residue gives the backbone C that fixes its amide H
+  const byChain = new Map<string, InputAtom[][]>();
+  for (const list of residues.values()) {
+    const c = list[0].chain;
+    const arr = byChain.get(c);
+    if (arr) arr.push(list); else byChain.set(c, [list]);
+  }
+  const ordered: Array<{ list: InputAtom[]; prevC?: Vec3 }> = [];
+  for (const chain of [...byChain.keys()].sort()) {
+    const lists = byChain.get(chain)!.sort((p, q) => p[0].resSeq - q[0].resSeq || (p[0].ins ?? '').localeCompare(q[0].ins ?? ''));
+    lists.forEach((list, i) => {
+      let prevC: Vec3 | undefined;
+      const c = i > 0 ? lists[i - 1].find((a) => a.name === 'C') : undefined;
+      const n = list.find((a) => a.name === 'N');
+      if (c && n && vDist([c.x, c.y, c.z], [n.x, n.y, n.z]) < 2.0) prevC = [c.x, c.y, c.z];
+      ordered.push({ list, prevC });
+    });
   }
 
-  // Sort residues by chain and sequence
-  const sortedKeys = [...retainedResidues.keys()].sort((a, b) => {
-    const [chA, seqA] = a.split(':');
-    const [chB, seqB] = b.split(':');
-    if (chA !== chB) return chA.localeCompare(chB);
-    return parseInt(seqA, 10) - parseInt(seqB, 10);
-  });
+  const kept = ordered.filter(({ list }) => !box || list.some((a) => distPointToBox([a.x, a.y, a.z], box) <= cropRadius));
+
+  // Disulfide cystines have no thiol H
+  const sgs = kept.flatMap(({ list }) => list.filter((a) => a.resName.toUpperCase() === 'CYS' && a.name === 'SG'));
+  const bridged = (a: InputAtom) => sgs.some((b) => b !== a && vDist([a.x, a.y, a.z], [b.x, b.y, b.z]) < 2.6);
 
   const lines: string[] = [];
+  const atoms: ReceptorAtom[] = [];
   let serial = 1;
-  let lastChain = '';
-  let prevCarbonPos: Vec3 | undefined;
-
-  for (const key of sortedKeys) {
-    const resAtoms = retainedResidues.get(key)!;
-    const first = resAtoms[0];
-    if (first.chain !== lastChain) {
-      lastChain = first.chain;
-      prevCarbonPos = undefined;
+  const push = (rec: 'ATOM  ' | 'HETATM', a: InputAtom, name: string, x: number, y: number, z: number, adType: string, el: string) => {
+    lines.push(formatPdbqtAtom(rec, serial, name, a.resName, a.chain, a.resSeq, x, y, z, 0, adType));
+    atoms.push({ ...a, serial: serial++, name, x, y, z, el, adType });
+  };
+  for (const { list, prevC } of kept) {
+    const first = list[0];
+    for (const a of list) push('ATOM  ', a, a.name, a.x, a.y, a.z, getReceptorAdType(a.resName, a.name, a.el), a.el);
+    const byName = new Map(list.map((a) => [a.name.toUpperCase(), a]));
+    for (const h of generateResiduePolarH(first.resName, byName, prevC)) {
+      if (h.name === 'HG' && first.resName.toUpperCase() === 'CYS' && list.some((a) => a.name === 'SG' && bridged(a))) continue;
+      push('ATOM  ', first, h.name, h.pos[0], h.pos[1], h.pos[2], 'HD', 'H');
     }
-
-    const atomByName = new Map<string, InputAtom>();
-    for (const a of resAtoms) atomByName.set(a.name.toUpperCase(), a);
-
-    // 1. Write heavy atoms of the residue
-    for (const a of resAtoms) {
-      const adType = getReceptorAdType(a.resName, a.name, a.el);
-      lines.push(formatPdbqtAtom('ATOM  ', serial++, a.name, a.resName, a.chain, a.resSeq, a.x, a.y, a.z, 0.0, adType));
-    }
-
-    // 2. Generate and write polar hydrogens (D6)
-    const addedHs = generateResiduePolarH(first.resName, atomByName, prevCarbonPos);
-    for (const h of addedHs) {
-      lines.push(formatPdbqtAtom('ATOM  ', serial++, h.name, first.resName, first.chain, first.resSeq, h.pos[0], h.pos[1], h.pos[2], 0.0, 'HD'));
-    }
-
-    // Track carbonyl C for the next residue's backbone amide H
-    const cAtom = atomByName.get('C');
-    prevCarbonPos = cAtom ? [cAtom.x, cAtom.y, cAtom.z] : undefined;
   }
-
-  // Add close metals
-  for (const m of metalAtoms) {
+  for (const m of metals) {
     if (box && distPointToBox([m.x, m.y, m.z], box) > cropRadius) continue;
-    const adType = getReceptorAdType(m.resName, m.name, m.el);
-    lines.push(formatPdbqtAtom('HETATM', serial++, m.name, m.resName, m.chain, m.resSeq, m.x, m.y, m.z, 0.0, adType));
+    push('HETATM', m, m.name, m.x, m.y, m.z, getReceptorAdType(m.resName, m.name, m.el), m.el);
   }
+  return { pdbqt: lines.join('\n') + '\n', atoms, atomCount: atoms.length, residueCount: kept.length };
+}
 
+/* ------------------------------------------------------ co-crystal ligands */
+
+const NOT_LIGANDS = new Set(['HOH', 'WAT', 'DOD', 'H2O', 'SO4', 'PO4', 'GOL', 'EDO', 'PEG', 'ACT', 'DMS', 'NA', 'CL', 'K', 'MG', 'ZN', 'CA', 'MN', 'FE', 'CD', 'NI', 'CU', 'BR', 'IOD']);
+
+/** Distinct co-crystal ligand ids (largest first): HETATM groups of at least 6 heavy atoms that are not water, ions or common additives. */
+export function listCoCrystalLigands(structure: string | InputAtom[]): string[] {
+  const size = new Map<string, number>();
+  for (const a of atomsOf(structure)) {
+    if (!a.isHet || a.el === 'H' || NOT_LIGANDS.has(a.resName.toUpperCase())) continue;
+    const k = `${a.resName}|${resKey(a)}`;
+    size.set(k, (size.get(k) ?? 0) + 1);
+  }
+  const best = new Map<string, number>();
+  for (const [k, n] of size) {
+    const id = k.split('|')[0];
+    best.set(id, Math.max(best.get(id) ?? 0, n));
+  }
+  return [...best].filter(([, n]) => n >= 6).sort((a, b) => b[1] - a[1]).map(([id]) => id);
+}
+
+/** The first complete instance of a co-crystal ligand (heavy atoms) with its docking box; null if the id is absent. */
+export function findCoCrystalLigand(structure: string | InputAtom[], resName: string): RefLigand | null {
+  const want = resName.toUpperCase();
+  const groups = new Map<string, InputAtom[]>();
+  for (const a of atomsOf(structure)) {
+    if (!a.isHet || a.el === 'H' || a.resName.toUpperCase() !== want) continue;
+    const k = resKey(a);
+    const g = groups.get(k);
+    if (g) g.push(a); else groups.set(k, [a]);
+  }
+  if (!groups.size) return null;
+  const grp = [...groups.values()].reduce((m, g) => (g.length > m.length ? g : m));
   return {
-    pdbqt: lines.join('\n') + '\n',
-    atomCount: serial - 1,
-    residueCount: sortedKeys.length,
+    resName: grp[0].resName, chain: grp[0].chain, resSeq: grp[0].resSeq,
+    atoms: grp.map((a) => ({ name: a.name, el: a.el, x: a.x, y: a.y, z: a.z })),
+    box: computeDockingBox(grp, 4.5),
   };
 }
 
-/** Extract a specific co-crystallized ligand from PDB/CIF text. */
-export function extractLigandFromPdb(
-  structureText: string,
-  ligandName = 'MK1'
-): {
-  ligandPdbqt: string;
-  crystalAtoms: DockingAtom[];
-  box: DockingBox;
-} {
-  const allAtoms = parseProteinAtoms(structureText);
-  const ligAtoms = allAtoms.filter(
-    (a) => a.resName.toUpperCase() === ligandName.toUpperCase() && a.isHet
-  );
+/* ------------------------------------------------------------------- ligand */
 
-  if (ligAtoms.length === 0) {
-    throw new Error(`Co-crystal ligand ${ligandName} not found in structure`);
-  }
+const SUPPORTED_EL = new Set(['C', 'N', 'O', 'S', 'P', 'F', 'CL', 'BR', 'I', 'H']);
+const PROPER: Record<string, string> = { CL: 'Cl', BR: 'Br' };
 
-  // Compute box from co-crystal ligand coords
-  const box = computeDockingBox(ligAtoms, 4.5);
-
-  // Parse CONECT lines from structure
-  const conectLines = structureText.split('\n').filter((l) => l.startsWith('CONECT'));
-  const ligSerials = new Set(ligAtoms.map((a) => a.serial));
-  const adj = new Map<number, Set<number>>();
-  for (const s of ligSerials) adj.set(s, new Set());
-
-  for (const cl of conectLines) {
-    const a1 = parseInt(cl.substring(6, 11).trim(), 10);
-    if (!ligSerials.has(a1)) continue;
-    for (let col = 11; col < cl.length; col += 5) {
-      const chunk = cl.substring(col, col + 5).trim();
-      if (!chunk) continue;
-      const a2 = parseInt(chunk, 10);
-      if (ligSerials.has(a2)) {
-        adj.get(a1)!.add(a2);
-        adj.get(a2)!.add(a1);
-      }
+/** RDKit aromaticity of a 3D molecule (atom i = Mol3D atom i); null if RDKit cannot sanitise it (typing then falls back to aliphatic C). */
+export async function aromaticFlags(mol: Mol3D): Promise<boolean[] | null> {
+  try {
+    const R = await getRDKit();
+    const f = (v: number) => v.toFixed(4).padStart(10, ' ');
+    const rows = [
+      '', '  Kimya'.padEnd(20) + '3D', '',
+      `${String(mol.atoms.length).padStart(3)}${String(mol.bonds.length).padStart(3)}  0  0  0  0  0  0  0  0999 V2000`,
+      ...mol.atoms.map((a) => `${f(a.x)}${f(a.y)}${f(a.z)} ${a.el.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`),
+      ...mol.bonds.map((b) => `${String(b.a + 1).padStart(3)}${String(b.b + 1).padStart(3)}${String(b.order).padStart(3)}  0`),
+      'M  END',
+    ];
+    const m = R.get_mol(rows.join('\n'), JSON.stringify({ removeHs: false }));
+    if (!m) return null;
+    const q = R.get_qmol('[a]');
+    if (!q) { m.delete(); return null; }
+    try {
+      const flags = new Array<boolean>(mol.atoms.length).fill(false);
+      for (const hit of JSON.parse(m.get_substruct_matches(q)) as Array<{ atoms: number[] }>) flags[hit.atoms[0]] = true;
+      return flags;
+    } finally {
+      q.delete();
+      m.delete();
     }
+  } catch {
+    return null;
   }
-
-  // If CONECT records are missing or incomplete, infer bonds from distance < 2.0 Å
-  let hasBonds = false;
-  for (const conns of adj.values()) {
-    if (conns.size > 0) { hasBonds = true; break; }
-  }
-  if (!hasBonds) {
-    for (let i = 0; i < ligAtoms.length; i++) {
-      for (let j = i + 1; j < ligAtoms.length; j++) {
-        const a1 = ligAtoms[i];
-        const a2 = ligAtoms[j];
-        const d = vDist([a1.x, a1.y, a1.z], [a2.x, a2.y, a2.z]);
-        if (d > 0.4 && d < 1.9) {
-          adj.get(a1.serial)!.add(a2.serial);
-          adj.get(a2.serial)!.add(a1.serial);
-        }
-      }
-    }
-  }
-
-  // Prepare ligand atoms structure
-  const crystalAtoms: DockingAtom[] = ligAtoms.map((a, idx) => {
-    let adType = a.el.toUpperCase();
-    if (adType === 'C') {
-      // Check if aromatic (e.g. ring of 5 or 6 carbons)
-      adType = 'C';
-    } else if (adType === 'O') {
-      adType = 'OA';
-    } else if (adType === 'N') {
-      adType = 'N';
-    }
-    return {
-      serial: idx + 1,
-      name: a.name,
-      resName: a.resName,
-      chain: a.chain,
-      resSeq: a.resSeq,
-      x: a.x,
-      y: a.y,
-      z: a.z,
-      el: a.el,
-      adType,
-    };
-  });
-
-  // Build ligand PDBQT with torsion tree
-  const pdbqt = buildLigandPdbqtFromAtoms(crystalAtoms, adj, ligAtoms.map((a) => a.serial));
-
-  return { ligandPdbqt: pdbqt, crystalAtoms, box };
-}
-
-/** Helper to test if bond (u, v) is a bridge (removing it disconnects u and v). */
-function isBridgeBond(u: number, v: number, adj: Map<number, Set<number>>): boolean {
-  const visited = new Set<number>([u]);
-  const queue = [];
-  for (const nbr of adj.get(u) ?? []) {
-    if (nbr !== v) {
-      visited.add(nbr);
-      queue.push(nbr);
-    }
-  }
-  while (queue.length > 0) {
-    const curr = queue.shift()!;
-    if (curr === v) return false;
-    for (const nbr of adj.get(curr) ?? []) {
-      if (!visited.has(nbr)) {
-        visited.add(nbr);
-        queue.push(nbr);
-      }
-    }
-  }
-  return true;
 }
 
 /**
- * Build Ligand PDBQT with ROOT, BRANCH, ENDBRANCH, TORSDOF.
+ * 3D molecule (with explicit H) → Vina ligand: polar H kept as HD, C–H dropped, AutoDock types, ROOT = largest rigid fragment,
+ * one BRANCH per rotatable bond (single, acyclic, between non-terminal heavy atoms, not amide-like, not next to a triple bond).
  */
-export function buildLigandPdbqtFromAtoms(
-  atoms: DockingAtom[],
-  adj: Map<number, Set<number>>,
-  origSerials: number[]
-): string {
-  // Map origSerial -> 1-based index (1..N)
-  const serialToIdx = new Map<number, number>();
-  atoms.forEach((a, idx) => {
-    serialToIdx.set(origSerials[idx], idx + 1);
+export function mol3dToLigand(mol: Mol3D, aromatic?: boolean[] | null): LigandPrep {
+  const n = mol.atoms.length;
+  const el = mol.atoms.map((a) => a.el.toUpperCase());
+  const bad = el.find((e) => !SUPPORTED_EL.has(e));
+  if (bad) throw new Error(`Docking does not support ${mol.atoms.find((a) => a.el.toUpperCase() === bad)!.el} atoms (supported: C N O S P F Cl Br I).`);
+  const nbr: number[][] = Array.from({ length: n }, () => []);
+  const order = new Map<string, number>();
+  const key = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`);
+  for (const b of mol.bonds) { nbr[b.a].push(b.b); nbr[b.b].push(b.a); order.set(key(b.a, b.b), b.order); }
+
+  const keep = el.map((e, i) => e !== 'H' || nbr[i].some((j) => ['N', 'O', 'S'].includes(el[j])));
+  const idx = new Map<number, number>(); // mol3d index → kept index
+  const ids: number[] = [];
+  keep.forEach((k, i) => { if (k) { idx.set(i, ids.length); ids.push(i); } });
+  const m = ids.length;
+  const adj: number[][] = ids.map((i) => nbr[i].filter((j) => keep[j]).map((j) => idx.get(j)!));
+  const ord = (a: number, b: number) => order.get(key(ids[a], ids[b])) ?? 1;
+  const E = ids.map((i) => el[i]);
+  const heavyDeg = adj.map((l) => l.filter((j) => E[j] !== 'H').length);
+  const hasH = adj.map((l) => l.some((j) => E[j] === 'H'));
+
+  const adType = ids.map((orig, i) => {
+    switch (E[i]) {
+      case 'C': return aromatic?.[orig] ? 'A' : 'C';
+      case 'N': return !hasH[i] && heavyDeg[i] <= 2 ? 'NA' : 'N'; // pyridine-type / imine / nitrile N accepts; amines and NH do not
+      case 'O': return 'OA';
+      case 'S': return 'SA';
+      case 'H': return 'HD';
+      default: return PROPER[E[i]] ?? E[i];
+    }
   });
 
-  // Re-index adjacency graph with 1..N
-  const g = new Map<number, Set<number>>();
-  for (let i = 1; i <= atoms.length; i++) g.set(i, new Set());
-  for (const [s1, nbrs] of adj) {
-    const u = serialToIdx.get(s1);
-    if (!u) continue;
-    for (const s2 of nbrs) {
-      const v = serialToIdx.get(s2);
-      if (v) {
-        g.get(u)!.add(v);
-        g.get(v)!.add(u);
+  // Rotatable bonds
+  const isBridge = (u: number, v: number) => {
+    const seen = new Set<number>([u]);
+    const q = adj[u].filter((x) => x !== v);
+    q.forEach((x) => seen.add(x));
+    while (q.length) {
+      const c = q.pop()!;
+      if (c === v) return false;
+      for (const x of adj[c]) if (!seen.has(x)) { seen.add(x); q.push(x); }
+    }
+    return true;
+  };
+  const sp = (a: number) => adj[a].some((x) => ord(a, x) === 3) || adj[a].filter((x) => ord(a, x) === 2).length >= 2;
+  const amideLike = (c: number, nn: number) =>
+    E[c] === 'C' && E[nn] === 'N' && adj[c].some((x) => ord(c, x) === 2 && (E[x] === 'O' || E[x] === 'S'));
+  const rot = new Set<string>();
+  for (let u = 0; u < m; u++) {
+    for (const v of adj[u]) {
+      if (u > v || ord(u, v) !== 1 || heavyDeg[u] < 2 || heavyDeg[v] < 2 || E[u] === 'H' || E[v] === 'H') continue;
+      if (sp(u) || sp(v) || amideLike(u, v) || amideLike(v, u) || !isBridge(u, v)) continue;
+      rot.add(key(u, v));
+    }
+  }
+
+  // Rigid components
+  const comp = new Array<number>(m).fill(-1);
+  const comps: number[][] = [];
+  for (let s = 0; s < m; s++) {
+    if (comp[s] >= 0) continue;
+    const c = comps.length;
+    const list = [s];
+    comp[s] = c;
+    for (let h = 0; h < list.length; h++) {
+      for (const x of adj[list[h]]) if (comp[x] < 0 && !rot.has(key(list[h], x))) { comp[x] = c; list.push(x); }
+    }
+    comps.push(list);
+  }
+  const root = comps.reduce((best, c, i) => (c.length > comps[best].length ? i : best), 0);
+
+  // Emit the tree; serials follow output order, and a branch's first atom is the far end of its rotatable bond
+  const serial = new Array<number>(m).fill(0);
+  const order_: number[] = [];
+  const out: string[] = [];
+  const emitAtoms = (c: number, first?: number) => {
+    const list = first === undefined ? comps[c] : [first, ...comps[c].filter((x) => x !== first)];
+    for (const a of list) {
+      serial[a] = order_.length + 1;
+      order_.push(a);
+      const p = mol.atoms[ids[a]];
+      out.push(formatPdbqtAtom('ATOM  ', serial[a], `${E[a]}${serial[a]}`, 'LIG', 'A', 1, p.x, p.y, p.z, 0, adType[a]));
+    }
+  };
+  const done = new Array<boolean>(comps.length).fill(false);
+  const branches = (c: number) => {
+    for (const a of comps[c]) {
+      for (const b of adj[a]) {
+        if (!rot.has(key(a, b)) || done[comp[b]]) continue;
+        done[comp[b]] = true;
+        out.push(`BRANCH ${String(serial[a]).padStart(3)} ${String(order_.length + 1).padStart(3)}`);
+        emitAtoms(comp[b], b);
+        branches(comp[b]);
+        out.push(`ENDBRANCH ${String(serial[a]).padStart(3)} ${String(serial[b]).padStart(3)}`);
       }
     }
-  }
+  };
+  out.push('ROOT');
+  done[root] = true;
+  emitAtoms(root);
+  out.push('ENDROOT');
+  branches(root);
+  out.push(`TORSDOF ${rot.size}`);
 
-  // Identify rotatable bonds (non-ring bridges between non-terminal heavy atoms, not amides)
-  const edges: Array<[number, number]> = [];
-  for (const [u, nbrs] of g) {
-    for (const v of nbrs) {
-      if (u < v) edges.push([u, v]);
-    }
-  }
-
-  const rotatableBonds: Array<[number, number]> = [];
-  for (const [u, v] of edges) {
-    // Both must be non-terminal
-    if (g.get(u)!.size <= 1 || g.get(v)!.size <= 1) continue;
-    // Must not be in a ring (must be a bridge)
-    if (!isBridgeBond(u, v, g)) continue;
-
-    // Check amide C(=O)-N: if one atom is C bonded to =O and the other is N
-    const atU = atoms[u - 1];
-    const atV = atoms[v - 1];
-    let isAmide = false;
-    for (const [cIdx, nIdx] of [[u, v], [v, u]]) {
-      if (atoms[cIdx - 1].el.toUpperCase() === 'C' && atoms[nIdx - 1].el.toUpperCase() === 'N') {
-        // Check if C is bonded to an O
-        for (const nbr of g.get(cIdx)!) {
-          if (nbr !== nIdx && atoms[nbr - 1].el.toUpperCase() === 'O') {
-            isAmide = true;
-            break;
-          }
-        }
-      }
-    }
-    if (isAmide) continue;
-
-    rotatableBonds.push([u, v]);
-  }
-
-  // Partition atoms into rigid components by removing rotatable bonds
-  const rotSet = new Set<string>();
-  rotatableBonds.forEach(([u, v]) => {
-    rotSet.add(`${u}:${v}`);
-    rotSet.add(`${v}:${u}`);
+  const atoms: DockingAtom[] = order_.map((a, i) => {
+    const p = mol.atoms[ids[a]];
+    return { serial: i + 1, name: `${E[a]}${i + 1}`, resName: 'LIG', chain: 'A', resSeq: 1, x: p.x, y: p.y, z: p.z, el: E[a], adType: adType[a] };
   });
-
-  const compParent = new Map<number, number>();
-  for (let i = 1; i <= atoms.length; i++) compParent.set(i, i);
-  const findComp = (i: number): number => {
-    while (compParent.get(i) !== i) {
-      compParent.set(i, compParent.get(compParent.get(i)!)!);
-      i = compParent.get(i)!;
-    }
-    return i;
-  };
-  const unionComp = (i: number, j: number) => {
-    const ri = findComp(i);
-    const rj = findComp(j);
-    if (ri !== rj) compParent.set(ri, rj);
-  };
-
-  for (const [u, v] of edges) {
-    if (!rotSet.has(`${u}:${v}`)) {
-      unionComp(u, v);
-    }
-  }
-
-  const compMap = new Map<number, number[]>();
-  for (let i = 1; i <= atoms.length; i++) {
-    const r = findComp(i);
-    const list = compMap.get(r) ?? [];
-    list.push(i);
-    compMap.set(r, list);
-  }
-
-  // Find ROOT: the component with the most atoms
-  let rootCompId = -1;
-  let maxCompSize = -1;
-  for (const [cId, compAtoms] of compMap) {
-    if (compAtoms.length > maxCompSize) {
-      maxCompSize = compAtoms.length;
-      rootCompId = cId;
-    }
-  }
-
-  // DFS tree generation
-  const visitedAtoms = new Set<number>();
-  const visitedBonds = new Set<string>();
-  const outLines: string[] = [];
-
-  const formatLigandAtomLine = (idx: number) => {
-    const a = atoms[idx - 1];
-    return formatPdbqtAtom(
-      'ATOM  ',
-      idx,
-      a.name,
-      a.resName || 'LIG',
-      a.chain || 'A',
-      a.resSeq || 1,
-      a.x,
-      a.y,
-      a.z,
-      0.0,
-      a.adType
-    );
-  };
-
-  // 1. Emit ROOT
-  outLines.push('ROOT');
-  const rootAtoms = compMap.get(rootCompId) ?? [1];
-  for (const atIdx of rootAtoms) {
-    visitedAtoms.add(atIdx);
-    outLines.push(formatLigandAtomLine(atIdx));
-  }
-  outLines.push('ENDROOT');
-
-  // 2. DFS for branches
-  function emitBranches(parentAtomIdx: number) {
-    for (const nbr of g.get(parentAtomIdx) ?? []) {
-      const bKey = `${Math.min(parentAtomIdx, nbr)}:${Math.max(parentAtomIdx, nbr)}`;
-      if (visitedBonds.has(bKey)) continue;
-      if (!rotSet.has(`${parentAtomIdx}:${nbr}`)) continue;
-
-      visitedBonds.add(bKey);
-      outLines.push(`BRANCH ${parentAtomIdx.toString().padStart(3, ' ')} ${nbr.toString().padStart(3, ' ')}`);
-
-      // Collect all atoms in child component
-      const childCompRoot = findComp(nbr);
-      const childCompAtoms = compMap.get(childCompRoot) ?? [nbr];
-      for (const atIdx of childCompAtoms) {
-        if (!visitedAtoms.has(atIdx)) {
-          visitedAtoms.add(atIdx);
-          outLines.push(formatLigandAtomLine(atIdx));
-        }
-      }
-
-      // Recurse for nested rotatable bonds originating in this child component
-      for (const atIdx of childCompAtoms) {
-        emitBranches(atIdx);
-      }
-
-      outLines.push(`ENDBRANCH ${parentAtomIdx.toString().padStart(3, ' ')} ${nbr.toString().padStart(3, ' ')}`);
-    }
-  }
-
-  for (const rAt of rootAtoms) {
-    emitBranches(rAt);
-  }
-
-  // If any atoms disconnected, emit them
-  for (let i = 1; i <= atoms.length; i++) {
-    if (!visitedAtoms.has(i)) {
-      outLines.push(formatLigandAtomLine(i));
-    }
-  }
-
-  outLines.push(`TORSDOF ${rotatableBonds.length}`);
-  return outLines.join('\n') + '\n';
+  const bonds: Array<[number, number]> = [];
+  for (let a = 0; a < m; a++) for (const b of adj[a]) if (a < b) bonds.push([serial[a] - 1, serial[b] - 1]);
+  return { pdbqt: out.join('\n') + '\n', atoms, bonds, torsdof: rot.size };
 }
 
 /**
- * Generate Ligand PDBQT from Kimya Doc (drawn molecule):
- * - Largest fragment of the drawing (SPEC line 331)
- * - OpenChemLib 3D conformer + MMFF94s
- * - Keep polar H as HD, drop non-polar C-H
- * - Assign AutoDock atom types (C/A, N/NA, OA, S/SA, halogens, P)
- * - Torsion tree: ROOT = largest rigid fragment, BRANCH per rotatable bond
+ * Drawing → Vina ligand: largest fragment → OpenChemLib conformer + MMFF94s with H (in a worker) → typing and torsion tree.
+ * The conformer is only a starting point: Vina randomises position, orientation and torsions.
  */
-export async function docToLigandPdbqt(doc: Doc): Promise<{ ligandPdbqt: string; atoms: DockingAtom[] }> {
+export async function docToLigandPdbqt(doc: Doc): Promise<LigandPrep> {
   const frag = largestFragment(doc).doc;
-  if (frag.atoms.length === 0) {
-    throw new Error('Please draw a molecule first');
+  if (frag.atoms.length === 0) throw new Error('Draw a molecule first.');
+  let mol: Mol3D;
+  try {
+    mol = await embed3d(frag);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    throw new Error(msg === 'superseded' ? 'Another 3D job replaced the ligand preparation. Try again.' : msg);
   }
+  return mol3dToLigand(mol, await aromaticFlags(mol));
+}
 
-  // Convert to 3D via OpenChemLib
-  const molblock = docToMolblock(frag);
-  const mol3d = molblockTo3D(molblock, frag.atoms.map((a) => a.id));
-
-  // Determine aromaticity and bonds
-  const heavyAtoms = mol3d.atoms.filter((a) => a.el.toUpperCase() !== 'H');
-  const polarHs: typeof mol3d.atoms = [];
-
-  // Find polar hydrogens: H connected to N, O, S
-  const bondMap = new Map<number, Set<number>>();
-  for (let i = 0; i < mol3d.atoms.length; i++) bondMap.set(i, new Set());
-  for (const b of mol3d.bonds) {
-    bondMap.get(b.a)!.add(b.b);
-    bondMap.get(b.b)!.add(b.a);
+/** Heavy-atom graph of a prepared ligand pose (bonds from the prep, coordinates from the pose atoms). */
+export function ligandHeavyGraph(atoms: DockingAtom[], bonds: Array<[number, number]>) {
+  const heavy = atoms.map((_, i) => i).filter((i) => atoms[i].adType !== 'HD');
+  const pos = new Map(heavy.map((i, k) => [i, k]));
+  const adj: number[][] = heavy.map(() => []);
+  for (const [a, b] of bonds) {
+    const p = pos.get(a), q = pos.get(b);
+    if (p !== undefined && q !== undefined) { adj[p].push(q); adj[q].push(p); }
   }
+  return { el: heavy.map((i) => atoms[i].el), xyz: heavy.map((i) => [atoms[i].x, atoms[i].y, atoms[i].z] as Vec3), adj };
+}
 
-  const keptIndices = new Map<number, number>(); // old mol3d index -> 1-based docking index
-  const dockingAtoms: DockingAtom[] = [];
-
-  // Add heavy atoms
-  mol3d.atoms.forEach((a, oldIdx) => {
-    const el = a.el.toUpperCase();
-    if (el === 'H') {
-      // Check if connected to N, O, S
-      let isPolar = false;
-      for (const nbr of bondMap.get(oldIdx) ?? []) {
-        const nbrEl = mol3d.atoms[nbr].el.toUpperCase();
-        if (nbrEl === 'N' || nbrEl === 'O' || nbrEl === 'S') {
-          isPolar = true;
-          break;
-        }
-      }
-      if (isPolar) {
-        polarHs.push(a);
-        const idx = dockingAtoms.length + 1;
-        keptIndices.set(oldIdx, idx);
-        dockingAtoms.push({
-          serial: idx,
-          name: `H${idx}`,
-          resName: 'LIG',
-          chain: 'A',
-          resSeq: 1,
-          x: a.x,
-          y: a.y,
-          z: a.z,
-          el: 'H',
-          adType: 'HD',
-        });
-      }
-      return;
-    }
-
-    // Heavy atom
-    const idx = dockingAtoms.length + 1;
-    keptIndices.set(oldIdx, idx);
-
-    let adType = el;
-    if (el === 'C') {
-      // Check aromaticity by bond order or ring connections
-      adType = 'C';
-    } else if (el === 'O') {
-      adType = 'OA';
-    } else if (el === 'N') {
-      adType = 'N';
-    } else if (el === 'S') {
-      adType = 'SA';
-    }
-
-    dockingAtoms.push({
-      serial: idx,
-      name: `${el}${idx}`,
-      resName: 'LIG',
-      chain: 'A',
-      resSeq: 1,
-      x: a.x,
-      y: a.y,
-      z: a.z,
-      el,
-      adType,
-    });
-  });
-
-  // Build adjacency graph for kept atoms
-  const adj = new Map<number, Set<number>>();
-  for (const a of dockingAtoms) adj.set(a.serial, new Set());
-
-  for (const b of mol3d.bonds) {
-    const u = keptIndices.get(b.a);
-    const v = keptIndices.get(b.b);
-    if (u && v) {
-      adj.get(u)!.add(v);
-      adj.get(v)!.add(u);
-    }
-  }
-
-  const ligandPdbqt = buildLigandPdbqtFromAtoms(
-    dockingAtoms,
-    adj,
-    dockingAtoms.map((a) => a.serial)
-  );
-
-  return { ligandPdbqt, atoms: dockingAtoms };
+/** Reference graph for RMSD: crystal heavy atoms, bonds perceived from distances. */
+export function refHeavyGraph(ref: RefLigand) {
+  return graphFromCoords(ref.atoms.map((a) => a.el), ref.atoms.map((a) => [a.x, a.y, a.z] as Vec3));
 }

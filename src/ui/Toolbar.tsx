@@ -1,7 +1,7 @@
 import type { Dispatch } from 'react';
 import { Box, FlipHorizontal2, FlipVertical2, Redo2, RefreshCcwDot, RotateCw, Trash2, Undo2 } from 'lucide-react';
 import type { Action, AppState } from '../types';
-import { EDIT_TOOLS, MODE_TOOLS, tip } from './tools';
+import { EDIT_TOOLS, MODE_TOOLS, PEN_TOOLS, tip } from './tools';
 import type { ToolDef } from './tools';
 import { deleteAction } from './keys';
 import { RingsGroup } from './RingTools';
@@ -76,6 +76,8 @@ export function Toolbar({ state, dispatch, onOpen3D, view3d }: Props & { onOpen3
   return (
     <div className="toolbar" role="toolbar" aria-label="Tools" aria-orientation="vertical">
       {MODE_TOOLS.map(tool)}
+      <div className="divider vdivider" role="separator" />
+      {PEN_TOOLS.map(tool)}
       <div className="divider vdivider" role="separator" />
       {EDIT_TOOLS.map(tool)}
       <div className="divider vdivider" role="separator" />

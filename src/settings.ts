@@ -5,12 +5,18 @@ import type { ColorScheme, Settings } from './types';
 
 const KEY = 'kimya.settings';
 const SCHEMES: ColorScheme[] = ['cpk', 'jmol', 'rasmol', 'mono'];
-const DEFAULTS: Settings = { atomColors: 'cpk' };
+export const PEN_MIN = 0.5, PEN_MAX = 24;
+const DEFAULTS: Settings = { atomColors: 'cpk', penColor: 'var(--bond)', penWidth: 2 };
 
 function load(): Settings {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Settings> | null;
-    return { atomColors: SCHEMES.includes(raw?.atomColors as ColorScheme) ? (raw!.atomColors as ColorScheme) : DEFAULTS.atomColors };
+    const w = Number(raw?.penWidth);
+    return {
+      atomColors: SCHEMES.includes(raw?.atomColors as ColorScheme) ? (raw!.atomColors as ColorScheme) : DEFAULTS.atomColors,
+      penColor: typeof raw?.penColor === 'string' && /^(#[0-9a-f]{6}|var\(--bond\))$/i.test(raw.penColor) ? raw.penColor : DEFAULTS.penColor,
+      penWidth: w >= PEN_MIN && w <= PEN_MAX ? w : DEFAULTS.penWidth,
+    };
   } catch { return DEFAULTS; }
 }
 
@@ -22,7 +28,7 @@ export function getSettings(): Settings { return (current ??= load()); }
 export function updateSettings(patch: Partial<Settings>): void {
   const prev = getSettings();
   const next = { ...prev, ...patch };
-  if (next.atomColors === prev.atomColors) return;
+  if (next.atomColors === prev.atomColors && next.penColor === prev.penColor && next.penWidth === prev.penWidth) return;
   current = next;
   try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* private mode / storage disabled */ }
   listeners.forEach((l) => l());

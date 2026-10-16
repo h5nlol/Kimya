@@ -27,6 +27,7 @@ export function TextSection({ state, dispatch }: { state: AppState; dispatch: Di
   return (
     <section className="prop-sec text-sec" aria-label="Text properties">
       <h3>Text</h3>
+      <dl className="prop-list">
       <div className="prop-row text-prop-row">
         <dt>Font size</dt>
         <dd className="font-size-control">
@@ -111,8 +112,9 @@ export function TextSection({ state, dispatch }: { state: AppState; dispatch: Di
           </div>
         </dd>
       </div>
+      </dl>
 
-      <h3 style={{ marginTop: 8 }}>Colour</h3>
+      <h3 style={{ marginTop: 6 }}>Colour</h3>
       <ColorSwatches value={obj.color} onPick={(hex) => update({ color: hex })} phone={phone} canReset={!!obj.color} />
     </section>
   );

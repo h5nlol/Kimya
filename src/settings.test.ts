@@ -4,7 +4,7 @@ import { _resetSettings, getSettings, updateSettings } from './settings';
 describe('settings', () => {
   it('defaults to CPK and survives missing localStorage', () => {
     _resetSettings();
-    expect(getSettings()).toEqual({ atomColors: 'cpk' });
+    expect(getSettings()).toEqual({ atomColors: 'cpk', penColor: 'var(--bond)', penWidth: 2 });
     updateSettings({ atomColors: 'jmol' }); // storage write fails silently in node
     expect(getSettings().atomColors).toBe('jmol');
   });
@@ -16,7 +16,13 @@ describe('settings', () => {
       _resetSettings();
       expect(getSettings().atomColors).toBe('rasmol');
       updateSettings({ atomColors: 'mono' });
-      expect(JSON.parse(store.get('kimya.settings')!)).toEqual({ atomColors: 'mono' });
+      expect(JSON.parse(store.get('kimya.settings')!)).toEqual({ atomColors: 'mono', penColor: 'var(--bond)', penWidth: 2 });
+      updateSettings({ penColor: '#2563eb', penWidth: 8 });
+      _resetSettings();
+      expect(getSettings()).toMatchObject({ penColor: '#2563eb', penWidth: 8 });
+      store.set('kimya.settings', '{"penColor":"red","penWidth":99}');
+      _resetSettings();
+      expect(getSettings()).toMatchObject({ penColor: 'var(--bond)', penWidth: 2 });
       store.set('kimya.settings', '{"atomColors":"neon"}');
       _resetSettings();
       expect(getSettings().atomColors).toBe('cpk');

@@ -8,8 +8,9 @@ export type HandleDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 export const HANDLES: HandleDir[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 export const TEXT_LINE_HEIGHT = 1.35;
 
-export const ATOM_R = 0.35; // model units
-export const BOND_R = 0.25;
+// Hit radii equal the hover shapes: atom circle r = 0.22·L, bond capsule half-width 0.16·L (L = BOND_LEN), in model units
+export const ATOM_R = 0.22 * BOND_LEN;
+export const BOND_R = 0.16 * BOND_LEN;
 const STEP = Math.PI / 6;
 const TAU = Math.PI * 2;
 
@@ -17,12 +18,23 @@ export const toScreen = (v: View, p: Pt): Pt => ({ x: p.x * PX_PER_UNIT * v.zoom
 export const toModel = (v: View, sx: number, sy: number): Pt => ({ x: (sx - v.x) / (PX_PER_UNIT * v.zoom), y: (sy - v.y) / (PX_PER_UNIT * v.zoom) });
 export const polar = (from: Pt, angle: number, len = BOND_LEN): Pt => ({ x: from.x + Math.cos(angle) * len, y: from.y + Math.sin(angle) * len });
 
-/** Nearest atom within ATOM_R*tol (tol > 1 for touch). */
-export function hitAtom(doc: Doc, x: number, y: number, tol = 1, exclude: number[] = []): number | null {
-  let best: number | null = null, bd = (ATOM_R * tol) ** 2;
+/** Label boxes (px, relative to the atom centre, as laid out by labels.ts) at `k` px per model unit. */
+export type LabelHits = { boxes: Map<number, { x0: number; y0: number; x1: number; y1: number }>; k: number };
+
+/** Nearest atom within ATOM_R*tol (tol > 1 for touch), or inside its label box + 3 px (grown by tol). */
+export function hitAtom(doc: Doc, x: number, y: number, tol = 1, exclude: number[] = [], lab?: LabelHits): number | null {
+  let best: number | null = null, bestD = Infinity;
+  const r2 = (ATOM_R * tol) ** 2;
   for (const a of doc.atoms) {
+    if (exclude.includes(a.id)) continue;
     const d = (a.x - x) ** 2 + (a.y - y) ** 2;
-    if (d <= bd && !exclude.includes(a.id)) { best = a.id; bd = d; }
+    let hit = d <= r2;
+    const bx = lab?.boxes.get(a.id);
+    if (!hit && bx && lab) {
+      const px = (x - a.x) * lab.k, py = (y - a.y) * lab.k, pad = 3 * tol;
+      hit = px >= bx.x0 - pad && px <= bx.x1 + pad && py >= bx.y0 - pad && py <= bx.y1 + pad;
+    }
+    if (hit && d < bestD) { best = a.id; bestD = d; }
   }
   return best;
 }
@@ -34,8 +46,8 @@ function segDist(px: number, py: number, a: Pt, b: Pt): number {
 }
 
 /** Atoms win over bonds. */
-export function hitTest(doc: Doc, x: number, y: number, tol = 1): Hover {
-  const a = hitAtom(doc, x, y, tol);
+export function hitTest(doc: Doc, x: number, y: number, tol = 1, lab?: LabelHits): Hover {
+  const a = hitAtom(doc, x, y, tol, [], lab);
   if (a !== null) return { kind: 'atom', id: a };
   const at = new Map(doc.atoms.map((p) => [p.id, p]));
   let best: Hover = null, bd = BOND_R * tol;
@@ -88,10 +100,34 @@ export function defaultDirection(doc: Doc, atomId: number): number {
   return norm(bestAt + bestGap / 2);
 }
 
-/** Approximate width of a single line of text in px (IBM Plex Sans). */
-export function measureTextLine(t: string, fontSize: number, bold?: boolean): number {
+const approxWidth = (t: string, fontSize: number, bold?: boolean): number => {
   const k = bold ? 1.07 : 1;
   return [...t].reduce((w, c) => w + fontSize * k * (/[A-Z*]/.test(c) ? 0.68 : /[a-z]/.test(c) ? 0.52 : /[0-9]/.test(c) ? 0.58 : /\s/.test(c) ? 0.3 : 0.6), 0);
+};
+let measureCtx: CanvasRenderingContext2D | null | undefined;
+const widthCache = new Map<string, number>();
+
+/** Width of one line of text in px. In the browser: real IBM Plex Sans metrics via canvas, so the SVG wrapping matches the
+ *  editing textarea. In Node tests, or before the web font has loaded: a rough per-character estimate. */
+export function measureTextLine(t: string, fontSize: number, bold?: boolean): number {
+  if (typeof document !== 'undefined') {
+    const font = `${bold ? 600 : 400} ${fontSize}px "IBM Plex Sans"`;
+    try {
+      if (measureCtx === undefined) measureCtx = document.createElement('canvas').getContext('2d');
+      if (measureCtx && document.fonts?.check(font)) {
+        const key = `${font}|${t}`;
+        let w = widthCache.get(key);
+        if (w === undefined) {
+          measureCtx.font = font;
+          w = measureCtx.measureText(t).width;
+          if (widthCache.size > 5000) widthCache.clear();
+          widthCache.set(key, w);
+        }
+        return w;
+      }
+    } catch { /* fall back to the estimate */ }
+  }
+  return approxWidth(t, fontSize, bold);
 }
 
 /** Word-wrap `text` to fit within `maxWidthPx` (at `fontSize` px). Preserves explicit newlines. */
@@ -143,10 +179,13 @@ export function handlePoints(box: Box4): Record<HandleDir, Pt> {
   };
 }
 
-/** Closest handle of `box` within `tolModel` model units, or null. */
-export function hitHandle(box: Box4, x: number, y: number, tolModel: number): HandleDir | null {
+/** Closest handle of `box` within `tolModel` model units, or null. A point inside the box only counts within `tolInside`
+ *  (default: the same), so big touch targets reach outward without swallowing the body of a small box. */
+export function hitHandle(box: Box4, x: number, y: number, tolModel: number, tolInside = tolModel): HandleDir | null {
   const pts = handlePoints(box);
-  let best: HandleDir | null = null, bd = tolModel * tolModel;
+  const inside = x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h;
+  const tol = inside ? Math.min(tolModel, tolInside) : tolModel;
+  let best: HandleDir | null = null, bd = tol * tol;
   for (const dir of HANDLES) {
     const p = pts[dir], d = (p.x - x) ** 2 + (p.y - y) ** 2;
     if (d <= bd) { best = dir; bd = d; }

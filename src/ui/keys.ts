@@ -92,7 +92,12 @@ export function handleKey(e: KeyboardEvent, state: AppState, dispatch: Dispatch<
   if (key === 'Delete' || key === 'Backspace') {
     return deleteAction(state, dispatch) ? done() : false;
   }
-  if (key.toLowerCase() === 't' && !e.shiftKey) {
+  // Shift+P / Shift+E = Pen / Eraser (plain letters stay element keys)
+  if (e.shiftKey && (e.code === 'KeyP' || e.code === 'KeyE')) {
+    return done({ type: 'setTool', tool: e.code === 'KeyP' ? 'pen' : 'eraser' });
+  }
+  // T = Text tool, only while the pointer is over the canvas (SPEC Q1); never while typing in a field (isTyping above)
+  if (key.toLowerCase() === 't' && !e.shiftKey && document.querySelector('svg[data-canvas]:hover')) {
     return done({ type: 'setTool', tool: 'text' });
   }
 

@@ -42,6 +42,9 @@ export type EntryRow = {
 
 export type SearchPage = { ids: string[]; total: number };
 
+/** "2.40 Å" like rcsb.org (always two decimals, so 2.0 reads 2.00 Å). */
+export const fmtResolution = (r: number | null) => (r == null ? '—' : `${r.toFixed(2)} Å`);
+
 export const isPdbId = (s: string) => /^[0-9][A-Za-z0-9]{3}$/.test(s.trim());
 
 type SearchResponse = { total_count?: number; result_set?: { identifier: string }[] };
@@ -146,7 +149,8 @@ export async function fetchLigandSmiles(compId: string, signal?: AbortSignal): P
   const url = `${CHEMCOMP_URL}/${encodeURIComponent(id)}`;
   const j = await fetchCached<ChemCompResponse>(url, { ttlDays: META_TTL, as: 'json', signal });
   const desc = j?.rcsb_chem_comp_descriptor;
-  const fromRcsb = desc?.SMILES?.trim() || desc?.SMILES_stereo?.trim();
+  // Stereo first: a pharmacy student drawing MK1 or a drug needs its wedges, not the flat graph.
+  const fromRcsb = desc?.SMILES_stereo?.trim() || desc?.SMILES?.trim();
   if (fromRcsb) return fromRcsb;
   const fromPdbx = (j?.pdbx_chem_comp_descriptor ?? []).find(
     (d) => d.type && d.type.toUpperCase().startsWith('SMILES') && d.descriptor?.trim(),
@@ -159,6 +163,11 @@ export async function fetchLigandSmiles(compId: string, signal?: AbortSignal): P
 export function structureUrls(id: string) {
   const u = id.toUpperCase();
   return { bcif: `https://models.rcsb.org/${u}.bcif`, cif: `https://files.rcsb.org/download/${u}.cif` };
+}
+
+/** mmCIF text (the docking prep parses it); the Mol* view itself uses the smaller BinaryCIF. Cached 30 days like the model. */
+export function fetchStructureText(id: string, signal?: AbortSignal): Promise<string> {
+  return fetchCached<string>(structureUrls(id).cif, { ttlDays: STRUCTURE_TTL, as: 'text', signal });
 }
 
 export type StructureFile = { binary: true; data: Uint8Array<ArrayBuffer> } | { binary: false; data: string };

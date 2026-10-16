@@ -12,6 +12,7 @@ import { useMedia } from './ui/useMedia';
 import { useSettings } from './settings';
 import { MenuBar } from './ui/MenuBar';
 import { Toolbar } from './ui/Toolbar';
+import { PenBar } from './ui/PenBar';
 import { AtomsBar } from './ui/AtomsBar';
 import { Formula, PanelTabs, PropertiesPanel, plural } from './ui/PropertiesPanel';
 import { Pane3D } from './ui/Pane3D';
@@ -117,7 +118,12 @@ export default function App() {
   };
 
   const { className: _c, ...dropHandlers } = files.drop;
-  const canvas = <Canvas state={state} dispatch={dispatch} onContextMenu={setCtx} analysis={analysis} />;
+  const canvas = (
+    <>
+      <Canvas state={state} dispatch={dispatch} onContextMenu={setCtx} analysis={analysis} />
+      {(state.tool === 'pen' || state.tool === 'eraser') && <PenBar state={state} dispatch={dispatch} phone={phone} />}
+    </>
+  );
   const overlays = (
     <>
       {table && <PeriodicTable onPick={pickElement} onClose={() => setTable(false)} phone={phone} />}
@@ -132,7 +138,7 @@ export default function App() {
     </>
   );
 
-  const pane = pane3d && <Pane3D doc={state.doc} selected={state.selection.atoms} onPick={pick3D} onClose={close3D} phone={phone} runKey={run3d} />;
+  const pane = pane3d && <Pane3D doc={state.doc} selected={state.selection.atoms} onPick={pick3D} onClose={close3D} phone={phone} runKey={run3d} onInsertSmiles={(smiles) => insertFromText(() => live.current, dispatch, smiles)} />;
 
   const summary: ReactNode = analysis && analysis.errors > 0 ? `${plural(analysis.errors, 'atom')} with valence errors`
     : analysis?.props ? <><Formula text={analysis.props.formula} /> · {analysis.props.mw.toFixed(2)} g/mol</>

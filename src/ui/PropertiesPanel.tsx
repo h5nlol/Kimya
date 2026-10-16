@@ -178,8 +178,10 @@ export function PanelTabs({ state, analysis, dispatch, trailing }: { state: AppS
         {trailing}
       </div>
       <div id="ppanel-props" role="tabpanel" aria-labelledby="ptab-props" className="ppanel" hidden={tab !== 'props'}>
-        <AtomSection state={state} dispatch={dispatch} />
-        <TextSection state={state} dispatch={dispatch} />
+        <div className="props-sel">
+          <AtomSection state={state} dispatch={dispatch} />
+          <TextSection state={state} dispatch={dispatch} />
+        </div>
         <PropertiesBody doc={doc} analysis={analysis} />
       </div>
       <div id="ppanel-adme" role="tabpanel" aria-labelledby="ptab-adme" className="ppanel" hidden={tab !== 'adme'}>

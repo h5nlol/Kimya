@@ -1,12 +1,22 @@
 import { test, expect } from '@playwright/test';
 import type { Page, TestInfo } from '@playwright/test';
 
-// P4 / Phase 3 Q2: Protein tab (real network: RCSB search + Data API + Mol* + Info Card + Draw in 2D).
-// Screenshots saved to shots/q2/.
-test.setTimeout(180_000);
+// Q2: RCSB-style Protein tab. Real network (RCSB search + Data API + BinaryCIF + Mol*). Screenshots -> shots/q2r/.
+test.setTimeout(240_000);
 
-const shot = (t: TestInfo, name: string) => `shots/q2/${t.project.name}-${name}.png`;
+const shot = (t: TestInfo, name: string) => `shots/q2r/${t.project.name}-${name}.png`;
 const phoneProject = (t: TestInfo) => t.project.name.startsWith('phone');
+const RCSB_HOSTS = new Set(['search.rcsb.org', 'data.rcsb.org', 'models.rcsb.org', 'files.rcsb.org']);
+
+/** Every off-origin request must be an RCSB API / file host (all of them are issued by src/net/fetchCached.ts). */
+function watchHosts(page: Page) {
+  const foreign = new Set<string>();
+  page.on('request', (r) => {
+    const u = new URL(r.url());
+    if (u.protocol.startsWith('http') && u.hostname !== 'localhost' && !RCSB_HOSTS.has(u.hostname)) foreign.add(u.hostname);
+  });
+  return foreign;
+}
 
 async function openProtein(page: Page) {
   await page.goto('/');
@@ -17,149 +27,209 @@ async function openProtein(page: Page) {
   await page.getByRole('tab', { name: 'Protein' }).click();
 }
 
-test('protein Q2: load 4LHF, non-grey cartoon hue variance, sequence panel visible', async ({ page }, testInfo) => {
-  const phone = phoneProject(testInfo);
-  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log(`[console ${m.type()}] ${m.text().slice(0, 300)}`); });
-  page.on('pageerror', (e) => console.log(`[pageerror] ${e.stack?.slice(0, 900)}`));
-
-  await openProtein(page);
+async function loadEntry(page: Page, id: string) {
   const box = page.getByLabel('Search the PDB');
-  await box.fill('4LHF');
+  await box.fill(id);
   await box.press('Enter');
-
-  const row = page.locator('.prot-row', { hasText: '4LHF' }).first();
+  const row = page.locator('.prot-row', { hasText: id }).first();
   await expect(row).toBeVisible({ timeout: 30_000 });
   await row.click();
-
   await expect(page.locator('.protein-canvas')).toBeVisible({ timeout: 60_000 });
-  await expect(page.locator('.prot-cur')).toContainText('4LHF', { timeout: 60_000 });
-  await page.waitForTimeout(4000);
+  await expect(page.locator('.prot-cur')).toContainText(id, { timeout: 60_000 });
+  await expect(page.locator('.msp-sequence')).toBeVisible({ timeout: 30_000 });
+  await page.waitForTimeout(3500); // first frames of the cartoon
+}
 
-  // 1. Verify sequence panel is visible (contains 4LHF sequence letters)
-  const seqPanel = page.locator('.msp-sequence, .msp-sequence-wrapper, .msp-layout-region-top').first();
-  await expect(seqPanel).toBeVisible({ timeout: 20_000 });
-  await page.screenshot({ path: shot(testInfo, '4lhf-sequence') });
+type Stats = { nonBg: number; colored: number; avgSpread: number; bg: string; corner: string; hit: { x: number; y: number } | null };
 
-  // 2. Sample canvas pixels and assert the cartoon is NOT grey (hue variance / channel spread)
-  const pixelStats = await page.evaluate(() => {
+/** Sample the WebGL canvas: how many pixels are saturated (not grey), the corner pixel vs --canvas-bg, and one saturated pixel to click. */
+async function sample(page: Page): Promise<Stats> {
+  return page.evaluate(() => {
     const canvas = document.querySelector('.protein-canvas') as HTMLCanvasElement;
-    if (!canvas) throw new Error('Protein canvas not found');
     const off = document.createElement('canvas');
-    off.width = canvas.width;
-    off.height = canvas.height;
-    const ctx = off.getContext('2d');
-    if (!ctx) throw new Error('Could not get 2d canvas context');
+    off.width = canvas.width; off.height = canvas.height;
+    const ctx = off.getContext('2d', { willReadFrequently: true })!;
     ctx.drawImage(canvas, 0, 0);
-    const data = ctx.getImageData(0, 0, off.width, off.height).data;
-
-    let nonBgCount = 0;
-    let coloredPixels = 0;
-    let totalSpread = 0;
-
-    for (let i = 0; i < data.length; i += 16) {
-      const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
-      if (a < 50) continue;
-      // Skip background pixels (near white or near black)
-      if ((r > 240 && g > 240 && b > 240) || (r < 25 && g < 25 && b < 25)) continue;
-      nonBgCount++;
-      const max = Math.max(r, g, b);
-      const min = Math.min(r, g, b);
-      const spread = max - min; // Grey has spread ~ 0; teal / qualitative palette has high spread
+    const d = ctx.getImageData(0, 0, off.width, off.height).data;
+    const probe = document.createElement('span');
+    probe.style.cssText = 'position:absolute;visibility:hidden;background-color:var(--canvas-bg)';
+    document.body.appendChild(probe);
+    const bg = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    const hex = (i: number) => `rgb(${d[i]}, ${d[i + 1]}, ${d[i + 2]})`;
+    let nonBg = 0, colored = 0, spreadSum = 0;
+    let best = -1;
+    const rect = canvas.getBoundingClientRect();
+    const cx = off.width / 2, cy = off.height / 2;
+    let bestDist = Infinity;
+    for (let p = 0; p < d.length; p += 16) {
+      const r = d[p]!, g = d[p + 1]!, b = d[p + 2]!;
+      if (d[p + 3]! < 50) continue;
+      const near = (c: number, t: number) => Math.abs(c - t) < 6;
+      const [br, bgG, bb] = (bg.match(/\d+/g) ?? []).map(Number);
+      if (near(r, br!) && near(g, bgG!) && near(b, bb!)) continue;
+      nonBg++;
+      const spread = Math.max(r, g, b) - Math.min(r, g, b);
       if (spread >= 20) {
-        coloredPixels++;
-        totalSpread += spread;
+        colored++; spreadSum += spread;
+        const px = (p / 4) % off.width, py = Math.floor(p / 4 / off.width);
+        const dist = (px - cx) ** 2 + (py - cy) ** 2;
+        if (spread > 60 && dist < bestDist) { bestDist = dist; best = p / 4; }
       }
     }
-
-    return {
-      nonBgCount,
-      coloredPixels,
-      avgSpread: coloredPixels > 0 ? totalSpread / coloredPixels : 0,
-    };
+    const hit = best < 0 ? null : { x: rect.left + ((best % off.width) / off.width) * rect.width, y: rect.top + (Math.floor(best / off.width) / off.height) * rect.height };
+    return { nonBg, colored, avgSpread: colored ? spreadSum / colored : 0, bg, corner: hex(0), hit };
   });
+}
 
-  console.log(`[${testInfo.project.name}] 4LHF pixel stats:`, pixelStats);
-  expect(pixelStats.coloredPixels).toBeGreaterThan(50);
-  expect(pixelStats.avgSpread).toBeGreaterThan(25);
+test('Q2: 4LHF like rcsb.org: chain colour (not grey), sequence + components panels, click -> info line, maximize + Esc', async ({ page }, testInfo) => {
+  const phone = phoneProject(testInfo);
+  const foreign = watchHosts(page);
+  page.on('pageerror', (e) => console.log(`[pageerror] ${e.name}: ${e.message} ${String(e.stack).slice(0, 700)}`));
 
-  // 3. Verify maximized on desktop by default
+  await openProtein(page);
+  await loadEntry(page, '4LHF');
+
+  // Sequence panel (top) and, on desktop, the components tree (right) with the Polymer row.
+  await expect(page.locator('.msp-layout-top')).toBeVisible();
+  await expect(page.locator('.msp-sequence')).toContainText('MSKQVT');
   if (!phone) {
-    await expect(page.locator('.pane3d')).toHaveClass(/maximized/);
+    await expect(page.locator('.msp-layout-right')).toContainText('Components');
+    await expect(page.locator('.msp-layout-right')).toContainText('Polymer');
   }
 
+  // Cartoon coloured by chain (RCSB: teal 1b9e77 for chain A): saturated, not grey. Corner pixel = our --canvas-bg.
+  const st = await sample(page);
+  console.log(`[${testInfo.project.name}] 4LHF`, JSON.stringify({ ...st, hit: undefined }));
+  expect(st.colored).toBeGreaterThan(300);
+  expect(st.avgSpread).toBeGreaterThan(40);
+  expect(st.corner).toBe(st.bg);
   await page.screenshot({ path: shot(testInfo, '4lhf-cartoon') });
+
+  // Click a residue: Mol* info line names the entry.
+  expect(st.hit).not.toBeNull();
+  await page.mouse.click(st.hit!.x, st.hit!.y);
+  await expect(page.locator('.msp-highlight-info')).toContainText('4LHF', { timeout: 10_000 });
+  await page.screenshot({ path: shot(testInfo, '4lhf-click-residue') });
+
+  // Maximize: default on desktop after the first load; Esc restores (and does not close the pane).
+  if (!phone) {
+    await expect(page.locator('.pane3d')).toHaveClass(/maximized/);
+    await expect(page.locator('svg[data-canvas]')).toBeHidden();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.pane3d')).not.toHaveClass(/maximized/);
+    await expect(page.locator('.pane3d')).toBeVisible();
+    await expect(page.locator('svg[data-canvas]')).toBeVisible();
+    await page.getByRole('button', { name: 'Maximize 3D pane' }).click();
+    await expect(page.locator('.pane3d')).toHaveClass(/maximized/);
+  } else {
+    // Phone: sequence collapses, components open as a sheet.
+    const seq = page.locator('.prot-bar').getByRole('button', { name: 'Sequence' });
+    await seq.click();
+    await expect(page.locator('.msp-sequence')).toBeHidden();
+    await seq.click();
+    await expect(page.locator('.msp-sequence')).toBeVisible();
+    const comp = page.locator('.prot-bar').getByRole('button', { name: 'Components' });
+    await comp.click();
+    await expect(page.locator('.msp-layout-right')).toBeVisible();
+    await page.screenshot({ path: shot(testInfo, '4lhf-components-sheet') });
+    await comp.click();
+  }
+
+  expect([...foreign], 'only RCSB hosts are contacted (via fetchCached)').toEqual([]);
 });
 
-test('protein Q2: load 1HSG, info card, ligand click, Draw in 2D inserts molecule, binding site', async ({ page }, testInfo) => {
+test('Q2: 1HSG info card, ligand focus, Draw in 2D, binding site (ligand visible), Dock', async ({ page }, testInfo) => {
   const phone = phoneProject(testInfo);
-  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log(`[console ${m.type()}] ${m.text().slice(0, 300)}`); });
-  page.on('pageerror', (e) => console.log(`[pageerror] ${e.stack?.slice(0, 900)}`));
+  const foreign = watchHosts(page);
+  page.on('pageerror', (e) => console.log(`[pageerror] ${e.name}: ${e.message} ${String(e.stack).slice(0, 700)}`));
 
   await openProtein(page);
   const box = page.getByLabel('Search the PDB');
   await box.fill('1HSG');
   await box.press('Enter');
-
   const row = page.locator('.prot-row', { hasText: '1HSG' }).first();
   await expect(row).toBeVisible({ timeout: 30_000 });
   await expect(row.locator('.prot-tag', { hasText: 'MK1' })).toBeVisible();
   await row.click();
+  await expect(page.locator('.msp-sequence')).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator('.prot-cur')).toContainText('1HSG');
+  await page.waitForTimeout(3500);
 
-  await expect(page.locator('.protein-canvas')).toBeVisible({ timeout: 60_000 });
-  await expect(page.locator('.prot-cur')).toContainText('1HSG', { timeout: 60_000 });
-  await page.waitForTimeout(4000);
+  const bar = page.locator('.prot-bar');
+  // Phone starts with the sheet closed (structure first); open it.
+  if (phone) await bar.getByRole('button', { name: 'Info' }).click();
 
-  // 1. Verify Info Card is visible with facts and ligands
-  const infoCard = page.locator('.prot-info-card');
-  await expect(infoCard).toBeVisible({ timeout: 15_000 });
-  await expect(infoCard).toContainText('1HSG');
-  await expect(infoCard).toContainText('MK1');
+  const card = page.locator('.prot-info-card');
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  await expect(card).toContainText('Human immunodeficiency virus 1');
+  await expect(card).toContainText('X-ray');
+  await expect(card).toContainText('2.00 Å');
+  await expect(card).toContainText('1995-03-31');
+  await expect(card).toContainText('HIV-1 PROTEASE');
+  await expect(card).toContainText('Chains A, B');
+  await expect(card.locator('a[href="https://www.rcsb.org/ligand/MK1"]')).toBeVisible();
   await page.screenshot({ path: shot(testInfo, '1hsg-info-card') });
 
-  // 2. Click ligand (Focus in 3D) -> its ID appears in Mol*'s info line
-  const focusBtn = infoCard.getByRole('button', { name: /Focus in 3D/i }).first();
-  await expect(focusBtn).toBeVisible();
-  await focusBtn.click();
-  await page.waitForTimeout(1500);
+  // Click the ligand in the card -> focused in 3D, its id in Mol*'s info line.
+  await card.getByRole('button', { name: /MK1/ }).first().click();
+  await expect(page.locator('.msp-highlight-info')).toContainText('MK1', { timeout: 10_000 });
+  await page.waitForTimeout(1200);
+  await page.screenshot({ path: shot(testInfo, '1hsg-ligand-focus') });
 
-  const infoLine = page.locator('.msp-highlight-info');
-  await expect(infoLine).toBeVisible({ timeout: 10_000 });
-  await expect(infoLine).toContainText('MK1');
-  await page.screenshot({ path: shot(testInfo, '1hsg-ligand-info-line') });
-
-  // 3. Click "Draw in 2D" -> fetches SMILES and inserts molecule into 2D canvas
-  const drawBtn = infoCard.getByRole('button', { name: /Draw in 2D/i }).first();
-  await expect(drawBtn).toBeVisible();
-  await drawBtn.click();
-  await page.waitForTimeout(2500);
-
-  // Verify molecule was inserted: status bar / bottom sheet now shows molecule formula or atom count
-  await expect(page.locator('.statusbar, .sheet-line')).toContainText(/atom|C36H47N5O4|MK1/i, { timeout: 20_000 });
-  await page.screenshot({ path: shot(testInfo, '1hsg-draw-2d') });
-
-  // 4. Test 5 Å binding site toggle
-  const siteBtn = page.locator('.prot-bar').getByRole('button', { name: /Binding site/ });
+  // 5 Å binding site: ribbon turns translucent, ligand is thick magenta sticks, pocket residues listed and labelled.
+  const siteBtn = bar.getByRole('button', { name: /Binding site/ });
   await expect(siteBtn).toBeEnabled({ timeout: 30_000 });
   await siteBtn.click();
   await expect(page.locator('.prot-cur')).toContainText('residues within 5', { timeout: 30_000 });
-  await page.waitForTimeout(2500);
+  await page.waitForTimeout(3000);
   const residues = (await page.locator('.prot-cur').getAttribute('data-site')) ?? '';
-  console.log(`[${testInfo.project.name}] site residues: ${residues}`);
   expect(residues).toContain('ASP 25');
+  const st = await sample(page);
+  // Ligand carbons are the only magenta in the view: count pixels with R>>G and B>G.
+  const magenta = await page.evaluate(() => {
+    const c = document.querySelector('.protein-canvas') as HTMLCanvasElement;
+    const o = document.createElement('canvas'); o.width = c.width; o.height = c.height;
+    const x = o.getContext('2d', { willReadFrequently: true })!; x.drawImage(c, 0, 0);
+    const d = x.getImageData(0, 0, o.width, o.height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 16) if (d[i]! > 150 && d[i]! - d[i + 1]! > 70 && d[i + 2]! - d[i + 1]! > 25 && d[i + 3]! > 200) n++;
+    return n;
+  });
+  console.log(`[${testInfo.project.name}] site magenta px`, magenta, 'colored', st.colored);
+  expect(magenta).toBeGreaterThan(150);
   await page.screenshot({ path: shot(testInfo, '1hsg-site') });
 
-  // 5. Test labels toggle
-  await page.locator('.prot-bar').getByRole('button', { name: 'Labels' }).click();
-  await page.waitForTimeout(500);
-  await page.locator('.prot-bar').getByRole('button', { name: 'Labels' }).click();
-
-  // 6. Test Surface toggle
-  await page.locator('.prot-bar').getByRole('button', { name: 'Surface' }).click();
+  // Labels toggle, Surface toggle, Whole protein resets.
+  await bar.getByRole('button', { name: 'Labels' }).click();
+  await bar.getByRole('button', { name: 'Labels' }).click();
+  await bar.getByRole('button', { name: 'Surface' }).click();
   await page.waitForTimeout(2500);
   await page.screenshot({ path: shot(testInfo, '1hsg-surface') });
+  await bar.getByRole('button', { name: 'Surface' }).click();
+  await bar.getByRole('button', { name: 'Whole protein' }).click();
+  await expect(page.locator('.prot-cur')).not.toContainText('residues within 5', { timeout: 20_000 });
 
-  // 7. Whole protein camera reset
-  await page.locator('.prot-bar').getByRole('button', { name: 'Whole protein' }).click();
-  await page.waitForTimeout(1500);
-  await page.screenshot({ path: shot(testInfo, '1hsg-whole') });
+  // Dock section: only offered because a co-crystal ligand exists; the mmCIF text is fetched (via fetchCached) and the box is derived from MK1.
+  await bar.getByRole('button', { name: 'Dock' }).click();
+  await expect(page.locator('.dock-panel')).toBeVisible({ timeout: 90_000 });
+  await expect(page.locator('.dock-panel')).toContainText(/co-crystal ligand MK1/, { timeout: 90_000 });
+  await expect(page.locator('.prot-dock')).not.toContainText('Fetching the structure file', { timeout: 60_000 });
+  await expect(page.getByRole('button', { name: /Start docking/i })).toBeVisible({ timeout: 30_000 });
+  await page.screenshot({ path: shot(testInfo, '1hsg-dock') });
+
+  // Draw in 2D: SMILES from RCSB chem-comp lands in the sketch through insertFromText (desktop: pane un-maximizes so it is visible).
+  await card.getByRole('button', { name: 'Draw in 2D' }).first().click();
+  await expect(card.getByRole('status')).toContainText('MK1 was added to the 2D canvas', { timeout: 30_000 });
+  if (phone) {
+    await card.getByRole('button', { name: 'Show in 2D' }).click();
+    await expect(page.locator('.pane3d')).toBeHidden();
+  } else {
+    await expect(page.locator('.pane3d')).not.toHaveClass(/maximized/);
+    await expect(page.locator('svg[data-canvas]')).toBeVisible();
+  }
+  await expect(page.locator('.statusbar, .sheet-line')).toContainText(/C36H47N5O4|C36 ?H47|50 atoms|[0-9]+ atoms/, { timeout: 20_000 });
+  await page.screenshot({ path: shot(testInfo, '1hsg-draw-2d') });
+
+  expect([...foreign], 'only RCSB hosts are contacted (via fetchCached)').toEqual([]);
 });

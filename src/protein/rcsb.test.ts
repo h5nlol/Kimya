@@ -3,7 +3,7 @@ import fixture from './fixtures/entries.json';
 
 vi.mock('../net/fetchCached', () => ({ fetchCached: vi.fn() }));
 import { fetchCached } from '../net/fetchCached';
-import { IGNORED_LIGANDS, details, fetchLigandSmiles, fetchStructure, isPdbId, search, structureUrls, toRow } from './rcsb';
+import { IGNORED_LIGANDS, details, fetchLigandSmiles, fetchStructure, fetchStructureText, isPdbId, search, structureUrls, toRow } from './rcsb';
 import type { GqlEntry } from './rcsb';
 
 const mocked = vi.mocked(fetchCached);
@@ -84,10 +84,11 @@ describe('fetchLigandSmiles', () => {
     mocked.mockResolvedValueOnce({
       rcsb_chem_comp_descriptor: {
         SMILES: 'CC(C)(C)NC(=O)C1CN(CCN1CC(CC(Cc2ccccc2)C(=O)NC3c4ccccc4CC3O)O)Cc5cccnc5',
+        SMILES_stereo: 'CC(C)(C)NC(=O)[C@@H]1C[N@@](CC[N@]1C[C@H](C[C@@H](Cc2ccccc2)C(=O)N[C@H]3c4ccccc4C[C@H]3O)O)Cc5cccnc5',
       },
     });
     const smi = await fetchLigandSmiles('mk1');
-    expect(smi).toContain('CC(C)(C)NC(=O)');
+    expect(smi).toContain('[C@@H]'); // stereo SMILES wins over the flat one
     expect(mocked).toHaveBeenCalledWith('https://data.rcsb.org/rest/v1/core/chemcomp/MK1', expect.objectContaining({ ttlDays: 7, as: 'json' }));
   });
   it('falls back to pdbx_chem_comp_descriptor when rcsb_chem_comp_descriptor is absent', async () => {
@@ -124,6 +125,11 @@ describe('structures', () => {
     expect(f).toEqual({ binary: false, data: 'data_1HSG' });
     expect(mocked.mock.calls[0]![1]).toMatchObject({ as: 'arrayBuffer', ttlDays: 30 });
     expect(mocked.mock.calls[1]![0]).toBe('https://files.rcsb.org/download/1HSG.cif');
+  });
+  it('fetches the mmCIF text for docking through fetchCached (30-day cache)', async () => {
+    mocked.mockResolvedValueOnce('data_1HSG');
+    expect(await fetchStructureText('1hsg')).toBe('data_1HSG');
+    expect(mocked).toHaveBeenCalledWith('https://files.rcsb.org/download/1HSG.cif', expect.objectContaining({ ttlDays: 30, as: 'text' }));
   });
   it('recognises PDB ids', () => {
     expect(isPdbId('1HSG')).toBe(true);

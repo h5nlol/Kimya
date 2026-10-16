@@ -63,6 +63,8 @@ export type InputAtom = {
   resName: string;
   chain: string;
   resSeq: number;
+  /** PDB insertion code ('' if none) */
+  ins?: string;
   x: number;
   y: number;
   z: number;
@@ -87,6 +89,9 @@ export const STANDARD_RESIDUES = new Set([
 
 export const METAL_RESIDUES = new Set(['ZN', 'MG', 'MN', 'FE', 'CA']);
 
+/** AutoDock4 metal types are mixed case (Vina matches them case-sensitively). */
+const METAL_AD: Record<string, string> = { ZN: 'Zn', MG: 'Mg', MN: 'Mn', FE: 'Fe', CA: 'Ca' };
+
 /**
  * Assign AutoDock 4 atom type for receptor atoms.
  */
@@ -97,7 +102,7 @@ export function getReceptorAdType(resName: string, atomName: string, element: st
 
   // Metal cations
   if (METAL_RESIDUES.has(el) || METAL_RESIDUES.has(res)) {
-    return el.slice(0, 2);
+    return METAL_AD[METAL_RESIDUES.has(el) ? el : res];
   }
 
   // Polar hydrogen
@@ -263,11 +268,11 @@ export function generateResiduePolarH(
         const u = vNorm(vSub(nPos, cz));
         const norm = vNorm(vCross(vSub(ne, cz), u));
         const w = vNorm(vCross(norm, u));
-        // Angle 120° relative to CZ-NH (i.e. ±30° from axis u)
-        const cos30 = Math.cos(Math.PI / 6);
-        const sin30 = Math.sin(Math.PI / 6);
-        const d1 = vNorm(vAdd(vScale(u, cos30), vScale(w, sin30)));
-        const d2 = vNorm(vSub(vScale(u, cos30), vScale(w, sin30)));
+        // sp2 N: C–N–H = 120°, i.e. H at ±60° from the CZ→N axis
+        const cos60 = Math.cos(Math.PI / 3); // H at 60° from the C→N axis = 120° C–N–H (sp2)
+        const sin60 = Math.sin(Math.PI / 3);
+        const d1 = vNorm(vAdd(vScale(u, cos60), vScale(w, sin60)));
+        const d2 = vNorm(vSub(vScale(u, cos60), vScale(w, sin60)));
         resH.push({ name: h1Name, pos: vAdd(nPos, vScale(d1, 1.01)), donorName: nName });
         resH.push({ name: h2Name, pos: vAdd(nPos, vScale(d2, 1.01)), donorName: nName });
       };
@@ -286,10 +291,10 @@ export function generateResiduePolarH(
         const norm = vNorm(vCross(vSub(od1, cg), u));
         let w = vNorm(vCross(norm, u));
         if (vDot(w, vSub(nd2, od1)) < 0) w = vScale(w, -1);
-        const cos30 = Math.cos(Math.PI / 6);
-        const sin30 = Math.sin(Math.PI / 6);
-        const d1 = vNorm(vAdd(vScale(u, cos30), vScale(w, sin30)));
-        const d2 = vNorm(vSub(vScale(u, cos30), vScale(w, sin30)));
+        const cos60 = Math.cos(Math.PI / 3); // H at 60° from the C→N axis = 120° C–N–H (sp2)
+        const sin60 = Math.sin(Math.PI / 3);
+        const d1 = vNorm(vAdd(vScale(u, cos60), vScale(w, sin60)));
+        const d2 = vNorm(vSub(vScale(u, cos60), vScale(w, sin60)));
         resH.push({ name: '1HD2', pos: vAdd(nd2, vScale(d1, 1.01)), donorName: 'ND2' });
         resH.push({ name: '2HD2', pos: vAdd(nd2, vScale(d2, 1.01)), donorName: 'ND2' });
       }
@@ -306,10 +311,10 @@ export function generateResiduePolarH(
         const norm = vNorm(vCross(vSub(oe1, cd), u));
         let w = vNorm(vCross(norm, u));
         if (vDot(w, vSub(ne2, oe1)) < 0) w = vScale(w, -1);
-        const cos30 = Math.cos(Math.PI / 6);
-        const sin30 = Math.sin(Math.PI / 6);
-        const d1 = vNorm(vAdd(vScale(u, cos30), vScale(w, sin30)));
-        const d2 = vNorm(vSub(vScale(u, cos30), vScale(w, sin30)));
+        const cos60 = Math.cos(Math.PI / 3); // H at 60° from the C→N axis = 120° C–N–H (sp2)
+        const sin60 = Math.sin(Math.PI / 3);
+        const d1 = vNorm(vAdd(vScale(u, cos60), vScale(w, sin60)));
+        const d2 = vNorm(vSub(vScale(u, cos60), vScale(w, sin60)));
         resH.push({ name: '1HE2', pos: vAdd(ne2, vScale(d1, 1.01)), donorName: 'NE2' });
         resH.push({ name: '2HE2', pos: vAdd(ne2, vScale(d2, 1.01)), donorName: 'NE2' });
       }
@@ -325,8 +330,8 @@ export function generateResiduePolarH(
         const u = vNorm(vSub(og, cb));
         const ref = ca ? vNorm(vSub(cb, ca)) : vOrtho(u);
         const ortho = vNorm(vSub(ref, vScale(u, vDot(ref, u))));
-        // Angle 109.5° (cos 109.5° ≈ -0.334, sin 109.5° ≈ 0.943)
-        const d = vNorm(vAdd(vScale(u, -0.334), vScale(ortho, 0.943)));
+        // H–O–C = 109.5° (H leaves O at 70.5° from the C→O axis), anti to CA
+        const d = vNorm(vAdd(vScale(u, 0.334), vScale(ortho, 0.943)));
         resH.push({ name: 'HG', pos: vAdd(og, vScale(d, 0.96)), donorName: 'OG' });
       }
       break;
@@ -341,7 +346,7 @@ export function generateResiduePolarH(
         const u = vNorm(vSub(og1, cb));
         const ref = ca ? vNorm(vSub(cb, ca)) : vOrtho(u);
         const ortho = vNorm(vSub(ref, vScale(u, vDot(ref, u))));
-        const d = vNorm(vAdd(vScale(u, -0.334), vScale(ortho, 0.943)));
+        const d = vNorm(vAdd(vScale(u, 0.334), vScale(ortho, 0.943)));
         resH.push({ name: 'HG1', pos: vAdd(og1, vScale(d, 0.96)), donorName: 'OG1' });
       }
       break;
@@ -358,7 +363,7 @@ export function generateResiduePolarH(
         const ref = vNorm(vSub(ce1 ?? ce2!, cz));
         const ortho = vNorm(vSub(ref, vScale(u, vDot(ref, u))));
         // Angle 109.5°
-        const d = vNorm(vAdd(vScale(u, -0.334), vScale(ortho, 0.943)));
+        const d = vNorm(vAdd(vScale(u, 0.334), vScale(ortho, 0.943)));
         resH.push({ name: 'HH', pos: vAdd(oh, vScale(d, 0.96)), donorName: 'OH' });
       }
       break;
@@ -422,7 +427,7 @@ export function generateResiduePolarH(
         const u = vNorm(vSub(sg, cb));
         const ref = ca ? vNorm(vSub(cb, ca)) : vOrtho(u);
         const ortho = vNorm(vSub(ref, vScale(u, vDot(ref, u))));
-        const d = vNorm(vAdd(vScale(u, -0.334), vScale(ortho, 0.943)));
+        const d = vNorm(vAdd(vScale(u, 0.105), vScale(ortho, 0.995))); // H–S–C ≈ 96°
         resH.push({ name: 'HG', pos: vAdd(sg, vScale(d, 1.33)), donorName: 'SG' });
       }
       break;

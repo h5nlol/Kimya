@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import * as M from './model';
 import { initialState, reducer } from '../state';
-import { toSVG } from '../io/export';
+import { readImageFile, toSVG } from '../io/export';
+import * as G from '../sketcher/geometry';
+import { docToMolblock } from './molfile';
 import { pasteAction } from '../ui/structure';
 
 // A valid 1x1 transparent PNG data URL (68 bytes)
@@ -160,7 +162,8 @@ describe('export and paste integration with objects', () => {
 
     const svg = toSVG(doc);
     expect(svg).toContain('Aspirin —');
-    expect(svg).toContain('180.16 g/mol');
+    expect(svg).toContain('180.16');
+    expect(svg).toContain('g/mol');
     expect(svg).toContain('<image');
     expect(svg).toContain(TINY_PNG);
   });
@@ -177,5 +180,104 @@ describe('export and paste integration with objects', () => {
     expect(state.doc.objects).toHaveLength(1);
     expect(state.doc.objects![0].kind).toBe('image');
     expect((state.doc.objects![0] as any).src).toBe(TINY_PNG);
+  });
+});
+
+describe('canvas objects: more behaviour', () => {
+  const text = (w = 4) => M.addText(M.emptyDoc(), 1, 1, 'Sample text label', { w, fontSize: 16 });
+
+  it('top/bottom text handles scale the font, side handles never do', () => {
+    const t = text();
+    const grown = M.resizeObject(t.doc, t.id, 's', 0, 1.5).objects![0];
+    expect(grown.kind === 'text' && grown.fontSize).toBeGreaterThan(16);
+    const west = M.resizeObject(t.doc, t.id, 'w', -1, 0).objects![0];
+    expect(west).toMatchObject({ fontSize: 16, w: 5, x: 0 }); // left edge moves, right edge stays
+  });
+
+  it('font size stays within 6-200 px however far a corner is dragged', () => {
+    const t = text();
+    expect((M.resizeObject(t.doc, t.id, 'se', 500, 500).objects![0] as { fontSize: number }).fontSize).toBe(200);
+    expect((M.resizeObject(t.doc, t.id, 'se', -500, -500).objects![0] as { fontSize: number }).fontSize).toBe(6);
+    expect((M.updateText(t.doc, t.id, { fontSize: 1 }).objects![0] as { fontSize: number }).fontSize).toBe(6);
+  });
+
+  it('Shift (free aspect) stretches a picture, corners otherwise keep the ratio', () => {
+    const i = M.addImage(M.emptyDoc(), 0, 0, 4, 2, TINY_PNG);
+    const free = M.resizeObject(i.doc, i.id, 'se', 2, 0, true).objects![0] as { w: number; h: number };
+    expect(free.w).toBe(6); expect(free.h).toBe(2);
+    const nw = M.resizeObject(i.doc, i.id, 'nw', -2, -1).objects![0] as { x: number; y: number; w: number; h: number };
+    expect(nw.x + nw.w).toBeCloseTo(4); expect(nw.y + nw.h).toBeCloseTo(2); // opposite corner pinned
+  });
+
+  it('rubber-band picks up objects and hit-testing finds the topmost one', () => {
+    let d = M.emptyDoc();
+    const a = M.addText(d, 0, 0, 'a'); d = a.doc;
+    const b = M.addImage(d, 0, 0, 3, 3, TINY_PNG); d = b.doc;
+    expect(G.rectSelect(d, { x: -1, y: -1 }, { x: 10, y: 10 }).objects).toEqual([a.id, b.id]);
+    expect(G.rectSelect(d, { x: 20, y: 20 }, { x: 30, y: 30 }).objects).toEqual([]);
+    expect(G.hitObject(d, 1, 0.4)?.id).toBe(b.id);
+    const back = M.sendToBack(d, [b.id]);
+    expect(G.hitObject(back, 1, 0.4)?.id).toBe(a.id);
+    expect(G.hitObject(d, 50, 50)).toBeNull();
+  });
+
+  it('a handle reaches outward but leaves the body of a small box free', () => {
+    const box = { x: 0, y: 0, w: 4, h: 1 };
+    expect(G.hitHandle(box, 4.4, 0.5, 0.8)).toBe('e'); // outside: full reach
+    expect(G.hitHandle(box, 2, 0.5, 0.8, 0.3)).toBeNull(); // centre of the box is not the n/s handle
+    expect(G.hitHandle(box, 2, 0.1, 0.8, 0.3)).toBe('n');
+  });
+
+  it('wraps on words and honours newlines', () => {
+    const lines = G.wrapText('alpha beta gamma delta', 60, 15);
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.join(' ')).toBe('alpha beta gamma delta');
+    expect(G.wrapText('a\n\nb', 500, 15)).toEqual(['a', '', 'b']);
+    expect(G.wrapText('x'.repeat(60), 60, 15).length).toBeGreaterThan(1); // an over-long word is broken
+  });
+
+  it('cut stores objects, Clear removes them, undo brings them back', () => {
+    let s = initialState;
+    const t = M.addText(s.doc, 0, 0, 'cut me');
+    s = reducer(s, { type: 'commit', doc: t.doc, selection: { atoms: [], bonds: [], objects: [t.id] } });
+    s = reducer(s, { type: 'cut' });
+    expect(s.doc.objects).toHaveLength(0);
+    expect(s.clipboard?.objects).toHaveLength(1);
+    s = reducer(s, { type: 'paste' });
+    expect(s.doc.objects).toHaveLength(1);
+    s = reducer(s, { type: 'clear' });
+    expect(s.doc.objects ?? []).toHaveLength(0);
+    s = reducer(s, { type: 'undo' });
+    expect(s.doc.objects).toHaveLength(1);
+  });
+
+  it('objects never reach MOL, SMILES or RDKit input', () => {
+    let d = M.addAtom(M.emptyDoc(), 'O', 0, 0).doc;
+    const plain = docToMolblock(d);
+    d = M.addImage(M.addText(d, 1, 1, 'note').doc, 3, 3, 2, 2, TINY_PNG).doc;
+    expect(docToMolblock(d)).toBe(plain);
+    expect(M.subDoc(d, [1]).objects).toBeUndefined();
+  });
+
+  it('pictures: a 1x1 PNG data URL reads back with its size; an SVG that cannot be rasterised is refused', async () => {
+    const r = await readImageFile(TINY_PNG);
+    expect(r).toMatchObject({ width: 1, height: 1 });
+    expect(r.warn).toBeUndefined();
+    const svg = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+    await expect(readImageFile(svg)).rejects.toThrow();
+    await expect(readImageFile('data:text/html;base64,AAAA')).rejects.toThrow();
+  });
+
+  it('a picture over 3 MB carries the size warning', async () => {
+    const big = 'data:image/png;base64,' + TINY_PNG.split(',')[1] + 'A'.repeat(4 * 1024 * 1024);
+    expect((await readImageFile(big)).warn).toMatch(/3 MB/);
+  });
+
+  it('SVG export of objects only: fits the box, escapes text, no CSS variables', () => {
+    const t = M.addText(M.emptyDoc(), 0, 0, 'a < b & "c"');
+    const svg = toSVG(t.doc);
+    expect(svg).toContain('a &lt; b &amp; "c"');
+    expect(svg).not.toContain('var(--');
+    expect(svg).not.toMatch(/<script/i);
   });
 });

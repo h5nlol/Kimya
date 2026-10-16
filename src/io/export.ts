@@ -194,13 +194,16 @@ export async function readImageFile(
           const g = c.getContext('2d');
           if (g) {
             g.drawImage(decoded.img, 0, 0, width, height);
-            src = c.toDataURL('image/png');
+            // keep photos as JPEG: re-encoding a 2048 px photo as PNG would be several MB
+            src = /^data:image\/jpe?g/i.test(dataUrl) ? c.toDataURL('image/jpeg', 0.9) : c.toDataURL('image/png');
           }
         } catch { /* canvas unavailable in headless unit test */ }
       }
     }
   }
 
+  // an SVG that could not be rasterised is refused: SVG data URLs could carry scripts into exports
+  if (/^data:image\/svg/i.test(src)) throw new Error("Couldn't read this SVG");
   const w0 = width / PX_PER_UNIT, h0 = height / PX_PER_UNIT;
   const long0 = Math.max(w0, h0) || 3;
   // ponytail: clamp initial canvas size to [3, 9] model units (~80–240 px at zoom 1) so tiny icons and 2048 px photos both land at a usable size

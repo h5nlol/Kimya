@@ -6,12 +6,12 @@ const WHITE = '#ffffff', INK = '#18181b', DARK_BG = '#121214', LIGHT_TEXT = '#f4
 const els = ['C', 'H', 'N', 'O', 'S', 'P', 'F', 'Cl', 'Br', 'I', 'Na'];
 
 describe('colors', () => {
-  it('nudges low-contrast scheme colours to >= 3:1 on both canvases', () => {
+  it('nudges low-contrast Jmol / RasMol colours to >= 4.5:1 on both canvases', () => {
     expect(contrast('#ffffff', WHITE)).toBeCloseTo(1);
     for (const scheme of ['jmol', 'rasmol'] as const) {
       for (const el of els) {
-        expect(contrast(atomColor2D(scheme, el, undefined, WHITE, INK), WHITE)).toBeGreaterThanOrEqual(3);
-        expect(contrast(atomColor2D(scheme, el, undefined, DARK_BG, LIGHT_TEXT), DARK_BG)).toBeGreaterThanOrEqual(3);
+        expect(contrast(atomColor2D(scheme, el, undefined, WHITE, INK), WHITE)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(atomColor2D(scheme, el, undefined, DARK_BG, LIGHT_TEXT), DARK_BG)).toBeGreaterThanOrEqual(4.5); // WCAG AA for 13-15 px labels (review p2: Jmol N was 3.3:1 on dark)
       }
     }
     // Jmol hydrogen is white: on a white canvas it must have been darkened

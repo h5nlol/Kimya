@@ -1,4 +1,5 @@
-// Docking types for Kimya (AutoDock Vina WASM / Webina 1.0.5)
+// Docking types for Kimya (AutoDock Vina 1.2.3 via Webina 1.0.5 WASM)
+import type { InputAtom } from './templates';
 
 export type DockingBox = {
   center: [number, number, number];
@@ -18,11 +19,39 @@ export type DockingAtom = {
   adType: string;
 };
 
+/** A prepared receptor atom (heavy or added polar H) with its AutoDock type. */
+export type ReceptorAtom = InputAtom & { adType: string };
+
+export type ReceptorPrep = {
+  pdbqt: string;
+  atoms: ReceptorAtom[];
+  atomCount: number;
+  residueCount: number;
+};
+
+/** Vina ligand: `atoms` and `bonds` (0-based indices into atoms) follow the PDBQT order, which is also the order of every output pose. */
+export type LigandPrep = {
+  pdbqt: string;
+  atoms: DockingAtom[];
+  bonds: Array<[number, number]>;
+  torsdof: number;
+};
+
+/** Co-crystal ligand: heavy atoms for RMSD and the docking box derived from them. */
+export type RefLigand = {
+  resName: string;
+  chain: string;
+  resSeq: number;
+  atoms: Array<{ name: string; el: string; x: number; y: number; z: number }>;
+  box: DockingBox;
+};
+
 export type DockingPose = {
   mode: number;
   affinityKcalMol: number;
   rmsdLowerBound: number;
   rmsdUpperBound: number;
+  /** Heavy-atom RMSD (symmetry-corrected) to the co-crystal ligand when the docked molecule is that ligand; undefined otherwise. */
   rmsdToCrystal?: number;
   atoms: DockingAtom[];
   pdbqtText: string;
@@ -32,7 +61,6 @@ export type DockProfile = 'quick' | 'standard';
 
 export type DockProgress = {
   percent: number;
-  stars: number;
   text: string;
 };
 
@@ -58,19 +86,13 @@ export type InteractingResidue = {
 
 export type DockResult = {
   poses: DockingPose[];
+  /** Residues within 4 Å and H-bonds of the top pose. */
   interactingResidues: InteractingResidue[];
   hBonds: HBond[];
-  stdout: string;
-  stderr: string;
   durationMs: number;
+  threads: number;
   box: DockingBox;
   profile: DockProfile;
-};
-
-export type ProteinStructureInput = {
-  text: string;
-  format?: 'pdb' | 'cif' | 'mmcif';
-  pdbId?: string;
 };
 
 export type VinaWorkerMsgIn =
@@ -83,25 +105,9 @@ export type VinaWorkerMsgIn =
       cpu?: number;
       seed?: number;
     }
-  | {
-      type: 'CANCEL';
-    };
+  | { type: 'CANCEL' };
 
 export type VinaWorkerMsgOut =
-  | {
-      type: 'PROGRESS';
-      percent: number;
-      stars: number;
-      text: string;
-    }
-  | {
-      type: 'DONE';
-      outPdbqt: string;
-      stdout: string;
-      stderr: string;
-      durationMs: number;
-    }
-  | {
-      type: 'ERROR';
-      error: string;
-    };
+  | { type: 'PROGRESS'; percent: number; text: string }
+  | { type: 'DONE'; outPdbqt: string; durationMs: number; threads: number }
+  | { type: 'ERROR'; error: string };

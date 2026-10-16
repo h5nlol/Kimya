@@ -110,7 +110,8 @@ export function atomColor2D(scheme: ColorScheme, el: string, override: string | 
   else if (scheme === 'mono') return textColor;
   else if (scheme === 'cpk') base = (isDark(canvasBg) ? CPK_2D_DARK : CPK_2D_LIGHT)[el] ?? textColor;
   else base = atomColor3D(scheme, el);
-  return ensureContrast(base, canvasBg, textColor, 3);
+  // Label text must reach WCAG AA (4.5:1) wherever we choose the colour (Jmol / RasMol); CPK tokens and the student's own swatches keep the 3:1 floor they were designed to.
+  return ensureContrast(base, canvasBg, textColor, override || scheme === 'cpk' ? 3 : 4.5);
 }
 
 /** The 12 per-atom override swatches. Every one has at least 3:1 contrast on both the light (#ffffff) and dark (#121214) canvas. */

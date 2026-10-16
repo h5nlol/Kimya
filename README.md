@@ -36,6 +36,8 @@ npm run check
 - **RDKit PAINS & Brenk SMARTS Alert Filters** — BSD-3-Clause
 - **IBM Plex Sans & IBM Plex Sans Arabic (`@fontsource/ibm-plex-sans*`)** — SIL Open Font License 1.1 (OFL-1.1)
 - **Lucide Icons (`lucide-react`)** — ISC
+- **Webina 1.0.5 / AutoDock Vina 1.2.3 (WebAssembly, vendored in `public/vendor/webina/`)** — Apache-2.0 (Durrant Lab, University of Pittsburgh; AutoDock Vina by The Scripps Research Institute). Cite Trott & Olson, J. Comput. Chem. 2010; Eberhardt et al., J. Chem. Inf. Model. 2021; Kochnev et al., Bioinformatics 2020.
+- **coi-serviceworker (`public/coi-serviceworker.js`)** — MIT (Guido Zuidhof)
 
 ## Data Attributions
 

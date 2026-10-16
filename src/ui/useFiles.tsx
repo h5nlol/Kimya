@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, Dispatch, DragEvent, ReactNode } from 'react';
 import { PX_PER_UNIT } from '../types';
 import type { Action, Analysis, AppState, Doc, SavedDoc } from '../types';
-import { emptyDoc } from '../chem/model';
+import { emptyDoc, hasContent } from '../chem/model';
 import { docToSmiles } from '../chem/ops';
 import { download, isImageFile, readStructureFile, toMolfile, toPNG, toSVG } from '../io/export';
 import { listDocs, loadCurrent, saveCurrent, saveDoc } from '../io/store';
@@ -17,7 +17,7 @@ type Meta = { id: string | null; name: string; saved: Doc | null }; // saved = t
 type Dlg = null | { k: 'open' } | { k: 'saveAs' } | { k: 'png' } | { k: 'discard'; then: () => void } | { k: 'msg'; title: string; text: string };
 
 const uuid = () => crypto.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2);
-const isDirty = (m: Meta, doc: Doc) => (m.saved ? doc !== m.saved : doc.atoms.length > 0 || (doc.objects?.length ?? 0) > 0);
+const isDirty = (m: Meta, doc: Doc) => (m.saved ? doc !== m.saved : hasContent(doc));
 const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
 const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : String(e));
 
@@ -55,7 +55,7 @@ export function useFiles(state: AppState, dispatch: Dispatch<Action>, analysis: 
     let alive = true;
     (async () => {
       const cur = await loadCurrent();
-      if (!alive || !cur || live.current.doc.atoms.length || (live.current.doc.objects?.length ?? 0) > 0 || live.current.past.length) return;
+      if (!alive || !cur || hasContent(live.current.doc) || live.current.past.length) return;
       let saved: Doc | null = null;
       if (cur.id) {
         try {
@@ -184,7 +184,7 @@ export function useFiles(state: AppState, dispatch: Dispatch<Action>, analysis: 
     importFile: () => input.current?.click(),
     insertPicture: () => picInput.current?.click(),
     exportAs, copyText, copyImage,
-    canNew: meta.id !== null || state.doc.atoms.length > 0 || (state.doc.objects?.length ?? 0) > 0,
+    canNew: meta.id !== null || hasContent(state.doc),
   };
 
   const close = () => setDlg(null);

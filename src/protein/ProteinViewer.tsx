@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import type { StructureFile } from './rcsb';
-import type { CanvasTheme, Scene, SiteLigand, Viewer } from './molstar';
+import type { BoxSpec, CanvasTheme, HBondSeg, PoseAtom, Scene, SiteLigand, Viewer } from './molstar';
 
 export type FocusReq = { compId: string; name?: string; seq?: number };
 
@@ -22,6 +22,12 @@ type Props = {
   compOpen: boolean;
   /** Triggered when a ligand row in the Info Card is clicked to focus in 3D. */
   focusReq: FocusReq | null;
+  /** Docked pose to draw next to the protein (DockPanel); null = none. */
+  pose: PoseAtom[] | null;
+  /** Docking search box wireframe; null = none. */
+  box: BoxSpec | null;
+  /** Donor-acceptor pairs of the shown pose, drawn as dashed lines with distances; null = none. */
+  hbonds: HBondSeg[] | null;
   onLigands: (l: SiteLigand[]) => void;
   /** Residue labels (e.g. "ASP 25") of the shown binding site; [] when none. */
   onSite: (residues: string[]) => void;
@@ -54,7 +60,7 @@ function canvasTheme(): CanvasTheme {
 
 /** Mol* PluginUI inside our Protein stage. Mol* itself (≈ MBs) is a separate chunk fetched only when this mounts. */
 export function ProteinViewer(props: Props) {
-  const { file, seqOpen, compOpen, focusReq } = props;
+  const { file, seqOpen, compOpen, focusReq, pose, box, hbonds } = props;
   const wrap = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const [viewer, setViewer] = useState<Viewer | null>(null);
@@ -167,6 +173,24 @@ export function ProteinViewer(props: Props) {
       try { scene.focusLigand(focusReq.compId, focusReq.name); } catch { /* ignore */ }
     });
   }, [scene, focusReq]);
+
+  // Draw / clear the docked pose.
+  useEffect(() => {
+    if (!scene) return;
+    queue.current = queue.current.then(() => scene.showPose(pose).catch(() => { /* scene replaced meanwhile */ }));
+  }, [scene, pose]);
+
+  // Docking box wireframe.
+  useEffect(() => {
+    if (!scene) return;
+    queue.current = queue.current.then(() => scene.showBox(box).catch(() => { /* scene replaced meanwhile */ }));
+  }, [scene, box]);
+
+  // Docking H-bonds (dashed lines + distance labels).
+  useEffect(() => {
+    if (!scene) return;
+    queue.current = queue.current.then(() => scene.showHBonds(hbonds).catch(() => { /* scene replaced meanwhile */ }));
+  }, [scene, hbonds]);
 
   // Keep the GL buffer in step with the pane size (split drag, maximize toggle, phone rotation).
   useEffect(() => {

@@ -3,7 +3,7 @@
 // It has a permanent on-screen label 'Illustration, not a simulation of how the drug binds' and can never autoplay."
 
 import type { DockingAtom, DockingBox } from './types';
-import { type Vec3, vAdd, vNorm, vScale } from './templates';
+import { type Vec3, vNorm, vScale } from './templates';
 
 export const ENTRY_ILLUSTRATION_LABEL =
   'Illustration, not a simulation of how the drug binds';

@@ -6,6 +6,9 @@ import type { HandleDir, Pt } from '../sketcher/geometry';
 
 export const emptyDoc = (): Doc => ({ atoms: [], bonds: [], nextId: 1 });
 
+/** Anything drawn at all (chemistry, text/pictures or pen strokes). */
+export const hasContent = (doc: Doc): boolean => doc.atoms.length > 0 || (doc.objects?.length ?? 0) > 0 || (doc.strokes?.length ?? 0) > 0;
+
 /** Atoms and bonds share one id counter (doc.nextId). */
 export function addAtom(doc: Doc, el: string, x: number, y: number): { doc: Doc; id: number } {
   const id = doc.nextId;
@@ -81,7 +84,7 @@ export function mergeDoc(doc: Doc, frag: Doc, dx = 0, dy = 0): { doc: Doc; atomI
   const objects = (frag.objects ?? []).map((o) => ({ ...o, id: next++, x: o.x + dx, y: o.y + dy }));
   const allObjects = [...(doc.objects ?? []), ...objects];
   return {
-    doc: { atoms: [...doc.atoms, ...atoms], bonds: [...doc.bonds, ...bonds], nextId: next, ...(allObjects.length ? { objects: allObjects } : {}) },
+    doc: { ...doc, atoms: [...doc.atoms, ...atoms], bonds: [...doc.bonds, ...bonds], nextId: next, ...(allObjects.length ? { objects: allObjects } : {}) },
     atomIds: atoms.map((a) => a.id),
     bondIds: bonds.map((b) => b.id),
     objectIds: objects.map((o) => o.id),
@@ -241,6 +244,25 @@ export function rotate90(doc: Doc, ids: number[]): Doc {
   return { ...doc, atoms: doc.atoms.map((a) => (s.has(a.id) ? { ...a, x: c.x - (a.y - c.y), y: c.y + (a.x - c.x) } : a)) };
 }
 
+// ---- pen layer (Q3): freehand strokes, above everything; edited only with the pen / eraser ----
+
+/** Add a stroke (ids shared with atoms/bonds/objects). */
+export function addStroke(doc: Doc, pts: number[], color: string, width: number): { doc: Doc; id: number } {
+  const id = doc.nextId;
+  return { doc: { ...doc, strokes: [...(doc.strokes ?? []), { id, pts, color, width }], nextId: id + 1 }, id };
+}
+
+/** Remove the strokes with these ids (same Doc when none match). */
+export function eraseStrokes(doc: Doc, ids: number[]): Doc {
+  if (!ids.length || !doc.strokes?.length) return doc;
+  const s = new Set(ids), strokes = doc.strokes.filter((x) => !s.has(x.id));
+  if (strokes.length === doc.strokes.length) return doc;
+  const { strokes: _drop, ...rest } = doc;
+  return strokes.length ? { ...doc, strokes } : rest;
+}
+
+export const clearStrokes = (doc: Doc): Doc => eraseStrokes(doc, (doc.strokes ?? []).map((x) => x.id));
+
 // ---- free canvas objects (ChemSketch Draw mode subset: Text + Picture) ----
 
 export const DEFAULT_TEXT_W = 4.5;
@@ -353,14 +375,16 @@ export function resizeObject(doc: Doc, id: number, handle: HandleDir, dx: number
     updated = { ...o, x, y, w, h };
   } else {
     const box = objectBox(o);
-    if (!isCorner) {
-      let w = o.w;
-      if (hasE) w = Math.max(MIN_TEXT_W, o.w + dx);
-      else if (hasW) w = Math.max(MIN_TEXT_W, o.w - dx);
-      else if (hasS) w = Math.max(MIN_TEXT_W, o.w + dy);
-      else if (hasN) w = Math.max(MIN_TEXT_W, o.w - dy);
-      const x = hasW ? o.x + (o.w - w) : o.x;
-      updated = { ...o, x, w };
+    if (!isCorner && (hasE || hasW)) {
+      const w = Math.max(MIN_TEXT_W, hasE ? o.w + dx : o.w - dx);
+      updated = { ...o, x: hasW ? o.x + (o.w - w) : o.x, w };
+    } else if (!isCorner) {
+      // top / bottom handle: scale the font by the height change (same as a corner, anchored on the opposite edge)
+      const hRaw = Math.max(0.2, hasS ? box.h + dy : box.h - dy);
+      const fontSize = clamp(Math.round(o.fontSize * (hRaw / (box.h || 1))), 6, 200);
+      const k = fontSize / (o.fontSize || 1);
+      const h = box.h * k;
+      updated = { ...o, y: hasN ? o.y + (box.h - h) : o.y, w: Math.max(MIN_TEXT_W, o.w * k), fontSize };
     } else {
       const wRaw = Math.max(0.2, hasE ? o.w + dx : o.w - dx);
       const hRaw = Math.max(0.2, hasS ? box.h + dy : box.h - dy);

@@ -21,10 +21,20 @@ import type { Expression } from 'molstar/lib/mol-script/language/expression';
 import lightSkinCss from 'molstar/build/viewer/theme/light.css?raw';
 import darkSkinCss from 'molstar/build/viewer/theme/dark.css?raw';
 import { IGNORED_LIGANDS } from './rcsb';
+import { atomsToPdb, boxToPdb, segmentsToPdb } from './pdbText';
 import type { StructureFile } from './rcsb';
 
 export type SiteLigand = { key: string; comp: string; chain: string; seq: number };
+/** Docking search box (Å), as DockPanel reports it. */
+export type BoxSpec = { center: readonly [number, number, number]; size: readonly [number, number, number] };
+
+/** A donor-acceptor pair (Å, same frame as the structure) drawn as a dashed line with its distance. */
+export type HBondSeg = { a: readonly [number, number, number]; b: readonly [number, number, number] };
+
 export type Rep = 'cartoon' | 'surface' | 'ligand';
+
+/** One atom of a docked pose, as DockPanel hands it over (the subset Mol* needs). */
+export type PoseAtom = { serial: number; name: string; resName: string; chain: string; resSeq: number; x: number; y: number; z: number; el: string };
 
 /** Canvas background as '#rrggbb' + whether it is a dark theme (picks Mol* skin + label colours). */
 export type CanvasTheme = { bg: string; dark: boolean };
@@ -37,6 +47,12 @@ export type Scene = {
   setLabels(on: boolean): void;
   /** Focus a ligand by chemical component ID (e.g. "MK1") in 3D and show its label in the info line. */
   focusLigand(compId: string, name?: string): void;
+  /** Show (or with null remove) a docked pose as thick ball-and-stick next to the protein. Rapid calls (entry animation) are coalesced. */
+  showPose(atoms: PoseAtom[] | null): Promise<void>;
+  /** Thin wireframe of the docking box (null removes it). */
+  showBox(box: BoxSpec | null): Promise<void>;
+  /** Dashed lines with distance labels between donor and acceptor (Mol* measurements); null removes them. */
+  showHBonds(bonds: HBondSeg[] | null): Promise<void>;
 };
 
 export type Viewer = {
@@ -55,10 +71,14 @@ const hex = (s: string) => {
   return Color(Number.isNaN(n) ? 0xffffff : n);
 };
 
+// Label text >= 4.5:1 on the matching canvas (#18181b on #ffffff, #f4f4f5 on #121214). Ligand / pose carbons are hues that
+// no chain colour (Dark2: teal, orange, violet, pink...) and no element colour (N blue, O red) uses at the same time; pocket carbons stay neutral.
 const PAL = {
-  light: { label: Color(0x18181b) },
-  dark: { label: Color(0xf4f4f5) },
+  light: { label: Color(0x18181b), ligandC: Color(0xc2185b), poseC: Color(0xa16207), pocketC: Color(0x71717a), boxC: Color(0x52525b) },
+  dark: { label: Color(0xf4f4f5), ligandC: Color(0xf06292), poseC: Color(0xfacc15), pocketC: Color(0xa1a1aa), boxC: Color(0xa1a1aa) },
 };
+const CARTOON_SITE_ALPHA = 0.3; // protein ribbon fades behind the pocket so it cannot hide the ligand
+const LABEL_BG_OPACITY = 0.8;
 const LABEL_SIZE = 0.7;
 const CONTACT_A = 4; // Å: residues with any atom this close to the ligand get a label
 const FIT = 0.7; // ligand + contacts fill about this fraction of the view
@@ -80,6 +100,7 @@ function applyMolstarSkin(dark: boolean) {
 
 export async function createViewer(container: HTMLDivElement, theme: CanvasTheme): Promise<Viewer> {
   let pal = theme.dark ? PAL.dark : PAL.light;
+  let bg = theme.bg;
   let applyPal: (() => Promise<void>) | null = null;
   let stickyLabels: string[] = [];
   let root: Root | null = null;
@@ -173,6 +194,7 @@ export async function createViewer(container: HTMLDivElement, theme: CanvasTheme
 
   const setTheme = (t: CanvasTheme) => {
     pal = t.dark ? PAL.dark : PAL.light;
+    bg = t.bg;
     applyMolstarSkin(t.dark);
     if (plugin.canvas3d) {
       void PluginCommands.Canvas3D.SetSettings(plugin, {
@@ -198,12 +220,17 @@ export async function createViewer(container: HTMLDivElement, theme: CanvasTheme
     });
   };
 
-  const recolor = async (rep: Sel | undefined, patch: Record<string, unknown>) => {
+  /** Patch the colour-theme params and/or type params of one representation. */
+  const restyle = async (rep: Sel | undefined, color: Record<string, unknown> | null, type?: Record<string, unknown>) => {
     if (!rep) return;
     await plugin.build().to(rep.ref).update(StateTransforms.Representation.StructureRepresentation3D, (old) => ({
-      ...old, colorTheme: { ...old.colorTheme, params: { ...old.colorTheme.params, ...patch } },
+      ...old,
+      colorTheme: color ? { ...old.colorTheme, params: { ...old.colorTheme.params, ...color } } : old.colorTheme,
+      type: type ? { ...old.type, params: { ...old.type.params, ...type } } : old.type,
     } as never)).commit();
   };
+  const uniformC = (value: Color) => ({ carbonColor: { name: 'uniform', params: { value, saturation: 0, lightness: 0 } } });
+  const labelBg = () => ({ background: true, backgroundColor: hex(bg), backgroundOpacity: LABEL_BG_OPACITY, backgroundMargin: 0.15 });
 
   async function load(file: StructureFile): Promise<Scene> {
     stickyLabels = [];
@@ -255,17 +282,78 @@ export async function createViewer(container: HTMLDivElement, theme: CanvasTheme
 
     let siteRefs: Sel[] = [];
     let labels: Sel | undefined;
+    let pocket: Sel | undefined;
+    let siteLigand: Sel | undefined;
     let labelsOn = true;
+    const setCartoonAlpha = (alpha: number) => restyle(cartoon, null, { alpha });
     const clearSite = async () => {
       if (!siteRefs.length) return;
       const u = plugin.build();
       for (const s of siteRefs) u.delete(s.ref);
       siteRefs = [];
-      labels = undefined;
+      labels = pocket = siteLigand = undefined;
       await u.commit();
+      await setCartoonAlpha(1);
+    };
+
+    // Docked pose (DockPanel): its own tiny structure, so removing it never touches the protein.
+    let poseRoot: Sel | undefined;
+    let poseBusy = false;
+    let posePending: PoseAtom[] | null | undefined;
+    const poseRep = { type: 'ball-and-stick', typeParams: { sizeFactor: 0.22 }, color: 'element-symbol' } as const;
+    const drawPose = async (atoms: PoseAtom[] | null) => {
+      if (poseRoot) { await plugin.build().delete(poseRoot.ref).commit(); poseRoot = undefined; }
+      if (!atoms?.length) return;
+      const raw = await b.data.rawData({ data: atomsToPdb(atoms) });
+      poseRoot = raw;
+      const traj = await b.structure.parseTrajectory(raw, 'pdb');
+      const model = await b.structure.createModel(traj);
+      const struct = await b.structure.createStructure(model);
+      await b.structure.representation.addRepresentation(struct, { ...poseRep, colorParams: uniformC(pal.poseC) as never });
+    };
+    // Docking box: 8 corner pseudo-atoms joined by 12 CONECT edges, drawn as hairline sticks (Mol* has no cheap wireframe-box primitive).
+    let boxRoot: Sel | undefined;
+    let boxBusy = false;
+    let boxPending: BoxSpec | null | undefined;
+    const drawBox = async (bx: BoxSpec | null) => {
+      if (boxRoot) { await plugin.build().delete(boxRoot.ref).commit(); boxRoot = undefined; }
+      if (!bx) return;
+      const raw = await b.data.rawData({ data: boxToPdb(bx) });
+      boxRoot = raw;
+      const traj = await b.structure.parseTrajectory(raw, 'pdb');
+      const model = await b.structure.createModel(traj);
+      const struct = await b.structure.createStructure(model);
+      await b.structure.representation.addRepresentation(struct, {
+        type: 'ball-and-stick',
+        typeParams: { sizeFactor: 0.04, sizeAspectRatio: 1, ignoreHydrogens: false } as never,
+        color: 'uniform',
+        colorParams: { value: pal.boxC } as never,
+      });
+    };
+    // H-bonds: a hidden structure of pseudo-atom pairs; Mol*'s distance measurement draws the dashed line + "x.x Å" label between each pair.
+    let hbRoot: Sel | undefined;
+    let hbBusy = false;
+    let hbPending: HBondSeg[] | null | undefined;
+    const drawHBonds = async (bonds: HBondSeg[] | null) => {
+      if (hbRoot) { await plugin.build().delete(hbRoot.ref).commit(); hbRoot = undefined; }
+      if (!bonds?.length) return;
+      const raw = await b.data.rawData({ data: segmentsToPdb(bonds) });
+      hbRoot = raw;
+      const traj = await b.structure.parseTrajectory(raw, 'pdb');
+      const model = await b.structure.createModel(traj);
+      const struct = await b.structure.createStructure(model);
+      const data = struct.data;
+      if (!data) return;
+      const at = (i: number, name: string) => StructureSelection.toLociWithSourceUnits(Script.getStructureSelection(MS.struct.generator.atomGroups({
+        'residue-test': MS.core.rel.eq([MS.struct.atomProperty.macromolecular.auth_seq_id(), i + 1]),
+        'atom-test': MS.core.rel.eq([MS.struct.atomProperty.macromolecular.label_atom_id(), name]),
+      }), data));
+      for (let i = 0; i < bonds.length; i++) await plugin.managers.structure.measurement.addDistance(at(i, 'A'), at(i, 'B'));
     };
     applyPal = async () => {
-      await recolor(labels, { value: pal.label });
+      await restyle(labels, { value: pal.label }, labelBg());
+      await restyle(pocket, uniformC(pal.pocketC));
+      await restyle(siteLigand, uniformC(pal.ligandC));
     };
 
     const ligandExpr = (l: SiteLigand): Expression => MS.struct.generator.atomGroups({
@@ -320,6 +408,48 @@ export async function createViewer(container: HTMLDivElement, theme: CanvasTheme
         stickyLabels = [base.includes(compId) ? (name && !base.includes(name) ? `${head} · ${base}` : base) : `${head} · ${base}`];
         plugin.behaviors.labels.highlight.next({ labels: stickyLabels });
       },
+      async showPose(atoms) {
+        posePending = atoms;
+        if (poseBusy) return;
+        poseBusy = true;
+        try {
+          while (posePending !== undefined) {
+            const next = posePending;
+            posePending = undefined;
+            await drawPose(next);
+          }
+        } finally {
+          poseBusy = false;
+        }
+      },
+      async showBox(bx) {
+        boxPending = bx;
+        if (boxBusy) return;
+        boxBusy = true;
+        try {
+          while (boxPending !== undefined) {
+            const next = boxPending;
+            boxPending = undefined;
+            await drawBox(next);
+          }
+        } finally {
+          boxBusy = false;
+        }
+      },
+      async showHBonds(bonds) {
+        hbPending = bonds;
+        if (hbBusy) return;
+        hbBusy = true;
+        try {
+          while (hbPending !== undefined) {
+            const next = hbPending;
+            hbPending = undefined;
+            await drawHBonds(next);
+          }
+        } finally {
+          hbBusy = false;
+        }
+      },
       async showSite(l) {
         await clearSite();
         if (!l) {
@@ -338,19 +468,31 @@ export async function createViewer(container: HTMLDivElement, theme: CanvasTheme
         const comp = await b.structure.tryCreateComponentFromExpression(structure, site5, 'binding-site', { label: 'Binding site (5 Å)' });
         if (!comp) return [];
         const near = await b.structure.tryCreateComponentFromExpression(structure, site4, 'binding-site-contacts', { label: 'Contacts (4 Å)' });
-        const sticks = await b.structure.representation.addRepresentation(comp, {
+        // Pocket residues: thin neutral-carbon sticks. The ligand: thick sticks in its own hue. The ribbon fades out.
+        pocket = await b.structure.representation.addRepresentation(comp, {
           type: 'ball-and-stick',
           typeParams: { sizeFactor: 0.14 },
           color: 'element-symbol',
-          colorParams: { carbonColor: { name: 'chain-id', params: {} } } as never,
+          colorParams: uniformC(pal.pocketC) as never,
         });
-        siteRefs = [comp, sticks];
+        siteRefs = [comp, pocket];
+        const ligComp = await b.structure.tryCreateComponentFromExpression(structure, ligandExpr(l), 'binding-site-ligand', { label: `Ligand ${l.comp}` });
+        if (ligComp) {
+          siteLigand = await b.structure.representation.addRepresentation(ligComp, {
+            type: 'ball-and-stick',
+            typeParams: { sizeFactor: 0.26 },
+            color: 'element-symbol',
+            colorParams: uniformC(pal.ligandC) as never,
+          });
+          siteRefs.push(ligComp, siteLigand);
+        }
+        await setCartoonAlpha(CARTOON_SITE_ALPHA);
         if (near) {
           labels = await b.structure.representation.addRepresentation(near, {
             type: 'label',
             color: 'uniform',
             colorParams: { value: pal.label },
-            typeParams: { level: 'residue', background: false, sizeFactor: LABEL_SIZE } as never,
+            typeParams: { level: 'residue', sizeFactor: LABEL_SIZE, ...labelBg() } as never,
           });
           siteRefs.push(near, labels);
           if (!labelsOn) setSubtreeVisibility(plugin.state.data, labels.ref, true);

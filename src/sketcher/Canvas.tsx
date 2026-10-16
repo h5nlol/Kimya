@@ -7,6 +7,8 @@ import * as M from '../chem/model';
 import * as G from './geometry';
 import type { Pt } from './geometry';
 import { DocView } from './DocView';
+import { labelBox, labelFontSize, layoutLabels } from './labels';
+import { simplify, strokePath, strokesHit } from './pen';
 import { useSettings } from '../settings';
 
 export type CanvasProps = {
@@ -28,7 +30,7 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 const sameHover = (a: Hover, b: Hover) => a?.kind === b?.kind && a?.id === b?.id;
 
 /** Transient render state while a gesture is in flight. */
-type Live = { doc?: Doc; line?: { a: Pt; b: Pt }; rect?: { a: Pt; b: Pt }; hl?: number | null; chain?: { pts: Pt[]; text: string } };
+type Live = { doc?: Doc; line?: { a: Pt; b: Pt }; rect?: { a: Pt; b: Pt }; hl?: number | null; chain?: { pts: Pt[]; text: string }; stroke?: { pts: number[]; color: string; width: number } };
 
 type EditBox = {
   id: number | null;
@@ -43,14 +45,16 @@ type EditBox = {
 };
 
 type Gesture =
-  | { kind: 'press'; id: number; p: Pt; m: Pt; hit: Hover; objHit: number | null; handleHit: { objId: number; dir: G.HandleDir } | null; shift: boolean; touch: boolean }
+  | { kind: 'press'; id: number; p: Pt; m: Pt; hit: Hover; objHit: number | null; handleHit: { objId: number; dir: G.HandleDir } | null; shift: boolean; touch: boolean; rubber?: boolean /* Select, touch: long-press on empty canvas armed the rubber band */ }
   | { kind: 'move'; touch: boolean; ids: number[]; objIds: number[]; base: Doc; m: Pt; single: number | null; target: number | null }
   | { kind: 'resize'; objId: number; handle: G.HandleDir; base: Doc; m: Pt }
   | { kind: 'rect'; m: Pt; base: Selection; shift: boolean }
   | { kind: 'bond'; touch: boolean; from: number | null; m: Pt; stereo: BondStereo; target: number | null }
   | { kind: 'chain'; touch: boolean; from: number | null; m: Pt; target: number | null }
   | { kind: 'pan'; last: Pt }
-  | { kind: 'pinch'; d0: number; z0: number; mp0: Pt }
+  | { kind: 'pinch'; d0: number; z0: number; mp0: Pt; zooming: boolean; lastMid: Pt }
+  | { kind: 'pen'; id: number; pts: number[]; color: string; width: number }
+  | { kind: 'erase'; last: Pt; ids: Set<number> }
   | { kind: 'none' };
 
 /** Bond (or bond to a new atom) from an existing atom id / a point (creates an atom there). */
@@ -63,6 +67,17 @@ function makeBond(doc: Doc, from: number | Pt, to: number | Pt, el: string, ster
 
 // chemistry text stays LTR even inside an RTL page
 const LTR = { dir: 'ltr' };
+
+/** Focus the text editor on the click that ends the current tap (or after 600 ms if none comes). */
+function focusAfterTap() {
+  const go = () => {
+    window.clearTimeout(t);
+    window.removeEventListener('click', go, true);
+    document.querySelector<HTMLTextAreaElement>('textarea.canvas-text-edit')?.focus();
+  };
+  const t = window.setTimeout(go, 600);
+  window.addEventListener('click', go, true);
+}
 
 /** What a template click/preview would produce, or null. Rings: empty → free, atom → attach (Shift = spiro), bond → fuse.
  *  Frags with an attach point: atom → attach; everything else → free-standing at the pointer. */
@@ -80,14 +95,20 @@ function templateDoc(doc: Doc, tpl: Template | null, rot: number, hit: Hover, m:
 function newPart(base: Doc, res: Doc): Doc {
   const bonds = res.bonds.filter((b) => b.id >= base.nextId);
   const need = new Set(bonds.flatMap((b) => [b.a, b.b]));
-  return { ...res, bonds, atoms: res.atoms.filter((a) => a.id >= base.nextId || need.has(a.id)) };
+  return { atoms: res.atoms.filter((a) => a.id >= base.nextId || need.has(a.id)), bonds, nextId: res.nextId }; // no objects: the real doc draws them once
 }
 
 export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps) {
   const svg = useRef<SVGSVGElement>(null);
-  const atomColors = useSettings().settings.atomColors;
+  const settings = useSettings().settings;
+  const atomColors = settings.atomColors;
+  const penRef = useRef(settings);
+  penRef.current = settings;
+  const stylus = useRef(false); // a pointerType 'pen' was seen: touch no longer draws with the pen/eraser (palm rejection)
   const st = useRef(state);
   st.current = state;
+  const analysisRef = useRef(analysis);
+  analysisRef.current = analysis;
   const ctxCb = useRef(onContextMenu);
   ctxCb.current = onContextMenu;
   const [live, setLive] = useState<Live | null>(null);
@@ -157,7 +178,17 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
   const model = (p: Pt) => G.toModel(st.current.view, p.x, p.y);
   // Touch gets 2.4x radii (~44px targets); zoomed-out views widen the model radii so they stay ~constant in px.
   const tolFor = (touch: boolean) => (touch ? 2.4 : 1) / Math.min(1, st.current.view.zoom);
-  const hitAt = (m: Pt, touch: boolean): Hover => G.hitTest(st.current.doc, m.x, m.y, tolFor(touch));
+  // label boxes (heteroatoms, CH3...) are part of an atom's hit area, same as its hover outline; cached per doc / analysis / zoom
+  const labCache = useRef<{ doc: Doc; an: Analysis | null; k: number; v: G.LabelHits } | null>(null);
+  const labelHits = (doc: Doc): G.LabelHits => {
+    const k = PX_PER_UNIT * st.current.view.zoom, c = labCache.current;
+    if (c && c.doc === doc && c.an === analysisRef.current && c.k === k) return c.v;
+    const boxes = new Map([...layoutLabels(doc, analysisRef.current, labelFontSize(k))].map(([id, l]) => [id, labelBox(l)]));
+    const v = { boxes, k };
+    labCache.current = { doc, an: analysisRef.current, k, v };
+    return v;
+  };
+  const hitAt = (m: Pt, touch: boolean): Hover => G.hitTest(st.current.doc, m.x, m.y, tolFor(touch), labelHits(st.current.doc));
   const setHover = (h: Hover) => {
     if (sameHover(lastHover.current, h)) return;
     lastHover.current = h;
@@ -219,14 +250,16 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
   };
 
   const hitHandleAt = (m: Pt, touch: boolean): { objId: number; dir: G.HandleDir } | null => {
-    const { doc, selection, view } = st.current;
+    const { doc, selection, view, tool } = st.current;
     const selObjs = selection.objects ?? [];
-    if (selObjs.length !== 1 || selection.atoms.length > 0) return null;
+    if ((tool !== 'select' && tool !== 'text') || selObjs.length !== 1 || selection.atoms.length > 0) return null;
     const so = doc.objects?.find((o) => o.id === selObjs[0]);
     if (!so) return null;
     // ponytail: Touch gets >=44px handle targets (22px radius); desktop gets 7px radius around the 8px square handle.
-    const tol = (touch ? 22 : 7) / (PX_PER_UNIT * view.zoom);
-    const dir = G.hitHandle(G.objectBox(so), m.x, m.y, tol);
+    const k = PX_PER_UNIT * view.zoom, box = G.objectBox(so);
+    const tol = (touch ? 22 : 7) / k;
+    // inside the box a handle reaches at most 30% of the short side, so a small box keeps a body to drag / long-press
+    const dir = G.hitHandle(box, m.x, m.y, tol, Math.max(4 / k, Math.min(tol, 0.3 * Math.min(box.w, box.h))));
     return dir ? { objId: so.id, dir } : null;
   };
 
@@ -272,18 +305,18 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
       gs.target = null;
       if (gs.single !== null) {
         const at = atomPt(d, gs.single);
-        gs.target = G.hitAtom(gs.base, at.x, at.y, 1, [gs.single]);
+        gs.target = G.hitAtom(gs.base, at.x, at.y, 1, [gs.single], labelHits(gs.base));
       }
       setLive({ doc: d, hl: gs.target });
     } else if (gs.kind === 'rect') {
       setLive({ rect: { a: gs.m, b: m } });
     } else if (gs.kind === 'bond') {
       const a = gs.from !== null ? atomPt(doc, gs.from) : gs.m;
-      gs.target = G.hitAtom(doc, m.x, m.y, tolFor(gs.touch), gs.from !== null ? [gs.from] : []);
+      gs.target = G.hitAtom(doc, m.x, m.y, tolFor(gs.touch), gs.from !== null ? [gs.from] : [], labelHits(doc));
       setLive({ line: { a, b: gs.target !== null ? atomPt(doc, gs.target) : G.bondEnd(a, m, shift) }, hl: gs.target });
     } else if (gs.kind === 'chain') {
       const a = gs.from !== null ? atomPt(doc, gs.from) : gs.m;
-      gs.target = G.hitAtom(doc, m.x, m.y, tolFor(gs.touch), gs.from !== null ? [gs.from] : []);
+      gs.target = G.hitAtom(doc, m.x, m.y, tolFor(gs.touch), gs.from !== null ? [gs.from] : [], labelHits(doc));
       const pts = G.chainPoints(a, m, shift);
       setLive({ chain: { pts, text: String(pts.length) }, hl: gs.target });
     }
@@ -295,7 +328,10 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
     if (gs.handleHit) return;
     if (tool === 'text') {
       const hitObj = gs.objHit !== null ? doc.objects?.find((o) => o.id === gs.objHit) : G.hitObject(doc, gs.m.x, gs.m.y);
-      taFocused.current = false;
+      // On touch, the browser fires compat mousedown/click after pointerup and would blur a textarea focused now (which deletes the
+      // empty box). So mount it unfocused and focus it from the trailing click, which is also a user gesture (keyboard opens).
+      taFocused.current = gs.touch;
+      if (gs.touch) focusAfterTap();
       if (hitObj?.kind === 'text') {
         dispatch({ type: 'select', selection: { atoms: [], bonds: [], objects: [hitObj.id] } });
         setEditBox({ ...hitObj });
@@ -339,7 +375,12 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
     const { doc, element, selection } = st.current;
     const m = model(p);
     if (gs.kind === 'press') click(gs);
-    else if (gs.kind === 'resize') {
+    else if (gs.kind === 'pen') {
+      const pts = simplify(gs.pts, 0.5 / (PX_PER_UNIT * st.current.view.zoom)).map((v) => +v.toFixed(4));
+      dispatch({ type: 'addStroke', pts, color: gs.color, width: gs.width });
+    } else if (gs.kind === 'erase') {
+      if (gs.ids.size) dispatch({ type: 'eraseStrokes', ids: [...gs.ids] });
+    } else if (gs.kind === 'resize') {
       const d = M.resizeObject(gs.base, gs.objId, gs.handle, m.x - gs.m.x, m.y - gs.m.y, shift);
       if (d !== gs.base) commit(d, { atoms: [], bonds: [], objects: [gs.objId] });
     } else if (gs.kind === 'move') {
@@ -365,9 +406,19 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
       commit(makeBond(doc, from, gs.target ?? G.bondEnd(start, m, shift), element, gs.stereo), selection);
     } else if (gs.kind === 'chain') {
       const a = gs.from !== null ? atomPt(doc, gs.from) : gs.m;
-      const to = G.hitAtom(doc, m.x, m.y, tolFor(gs.touch), gs.from !== null ? [gs.from] : []);
+      const to = G.hitAtom(doc, m.x, m.y, tolFor(gs.touch), gs.from !== null ? [gs.from] : [], labelHits(doc));
       commit(M.addChain(doc, G.chainPoints(a, m, shift), gs.from, to));
     }
+  };
+
+  /** Eraser: strokes touched by the segment last->m (eraser radius 8 screen px) vanish live; the gesture commits them as one undo step. */
+  const eraseStep = (gs: Extract<Gesture, { kind: 'erase' }>, m: Pt) => {
+    const d = st.current.doc, all = d.strokes ?? [];
+    const hit = strokesHit(all.filter((s) => !gs.ids.has(s.id)), gs.last, m, 8 / (PX_PER_UNIT * st.current.view.zoom));
+    gs.last = m;
+    if (!hit.length) return;
+    hit.forEach((i) => gs.ids.add(i));
+    setLive({ doc: { ...d, strokes: all.filter((s) => !gs.ids.has(s.id)) } });
   };
 
   const onPointerDown = (e: RPE<SVGSVGElement>) => {
@@ -378,13 +429,15 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
       if (st.current.tool === 'text') return;
     }
     lastType.current = e.pointerType;
+    if (e.pointerType === 'pen') stylus.current = true;
     const p = local(e);
     ptrs.current.set(e.pointerId, p);
     try { svg.current!.setPointerCapture(e.pointerId); } catch { /* synthetic pointers */ }
     clearTimeout(timer.current);
     if (ptrs.current.size === 2) {
       const [a, b] = [...ptrs.current.values()];
-      g.current = { kind: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, z0: st.current.view.zoom, mp0: model({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }) };
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      g.current = { kind: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, z0: st.current.view.zoom, mp0: model(mid), zooming: false, lastMid: mid };
       setLive(null);
       return;
     }
@@ -394,7 +447,21 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
       g.current = { kind: 'pan', last: p };
       return;
     }
-    const touch = e.pointerType === 'touch', m = model(p);
+    const touch = e.pointerType === 'touch', m = model(p), tool0 = st.current.tool;
+    // Hand tool, or touch with a pen/eraser once a stylus has been seen: a drag only moves the view
+    if (tool0 === 'pan' || (touch && stylus.current && (tool0 === 'pen' || tool0 === 'eraser'))) { g.current = { kind: 'pan', last: p }; return; }
+    if (tool0 === 'pen') {
+      const { penColor, penWidth } = penRef.current, width = penWidth / PX_PER_UNIT;
+      g.current = { kind: 'pen', id: e.pointerId, pts: [m.x, m.y], color: penColor, width };
+      setLive({ stroke: { pts: [m.x, m.y], color: penColor, width } });
+      return;
+    }
+    if (tool0 === 'eraser') {
+      const ge: Extract<Gesture, { kind: 'erase' }> = { kind: 'erase', last: m, ids: new Set() };
+      g.current = ge;
+      eraseStep(ge, m);
+      return;
+    }
     const handleHit = hitHandleAt(m, touch);
     const hit = handleHit ? null : hitAt(m, touch);
     const obj = handleHit ? null : G.hitObject(st.current.doc, m.x, m.y, touch ? 0.25 / Math.min(1, st.current.view.zoom) : 0);
@@ -409,6 +476,13 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
         g.current = { kind: 'none' };
         ctxCb.current(t);
       }, 500);
+    } else if (touch && !handleHit && tool0 === 'select') {
+      // long-press on empty canvas arms the rubber band; without it a one-finger drag pans
+      const id = e.pointerId;
+      timer.current = window.setTimeout(() => {
+        const c = g.current;
+        if (c?.kind === 'press' && c.id === id) { c.rubber = true; navigator.vibrate?.(10); }
+      }, 400);
     }
   };
 
@@ -417,6 +491,7 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
     if (ptrs.current.has(e.pointerId)) ptrs.current.set(e.pointerId, p);
     let gs = g.current;
     if (!gs) {
+      if (['pan', 'pen', 'eraser'].includes(st.current.tool)) { setHover(null); setHovObj(null); return; }
       if (e.pointerType !== 'touch') {
         const m = model(p);
         const h = hitAt(m, false);
@@ -430,16 +505,47 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
     if (gs.kind === 'pinch') {
       if (ptrs.current.size < 2) return;
       const [a, b] = [...ptrs.current.values()];
-      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      const z = clamp((gs.z0 * Math.hypot(a.x - b.x, b.y - a.y)) / gs.d0, 0.2, 5);
-      setView({ zoom: z, x: mid.x - gs.mp0.x * PX_PER_UNIT * z, y: mid.y - gs.mp0.y * PX_PER_UNIT * z });
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, d = Math.hypot(a.x - b.x, b.y - a.y);
+      if (!gs.zooming && Math.abs(d / gs.d0 - 1) > 0.12) {
+        // the spread changed by more than 12%: from here the gesture zooms (anchored where it is now, no jump) and pans
+        gs.zooming = true; gs.d0 = d || 1; gs.z0 = st.current.view.zoom; gs.mp0 = model(mid);
+      }
+      if (gs.zooming) {
+        const z = clamp((gs.z0 * d) / gs.d0, 0.2, 5);
+        setView({ zoom: z, x: mid.x - gs.mp0.x * PX_PER_UNIT * z, y: mid.y - gs.mp0.y * PX_PER_UNIT * z });
+      } else {
+        const v = st.current.view;
+        setView({ ...v, x: v.x + mid.x - gs.lastMid.x, y: v.y + mid.y - gs.lastMid.y });
+      }
+      gs.lastMid = mid;
     } else if (gs.kind === 'pan') {
       const v = st.current.view;
       setView({ ...v, x: v.x + p.x - gs.last.x, y: v.y + p.y - gs.last.y });
       gs.last = p;
+    } else if (gs.kind === 'pen') {
+      if (e.pointerId !== gs.id) return;
+      const evs = (e.nativeEvent as PointerEvent).getCoalescedEvents?.() ?? [];
+      const minD = 0.5 / (PX_PER_UNIT * st.current.view.zoom);
+      for (const ev of evs.length ? evs : [e.nativeEvent as PointerEvent]) {
+        const q = model(local(ev)), n = gs.pts.length;
+        if (Math.hypot(q.x - gs.pts[n - 2], q.y - gs.pts[n - 1]) >= minD) gs.pts.push(q.x, q.y);
+      }
+      setLive({ stroke: { pts: gs.pts, color: gs.color, width: gs.width } });
+    } else if (gs.kind === 'erase') {
+      for (const ev of (e.nativeEvent as PointerEvent).getCoalescedEvents?.() ?? []) eraseStep(gs, model(local(ev)));
+      eraseStep(gs, model(p));
     } else if (gs.kind === 'press') {
       if (e.pointerId !== gs.id || Math.hypot(p.x - gs.p.x, p.y - gs.p.y) < (gs.touch ? 8 : 4)) return;
       clearTimeout(timer.current);
+      if (gs.touch && !gs.rubber && !gs.hit && gs.objHit === null && !gs.handleHit) {
+        // one finger on empty canvas pans, in every tool
+        g.current = { kind: 'pan', last: gs.p };
+        gs = g.current;
+        const v = st.current.view;
+        setView({ ...v, x: v.x + p.x - gs.last.x, y: v.y + p.y - gs.last.y });
+        gs.last = p;
+        return;
+      }
       begin(gs);
       gs = g.current!;
       update(gs, p, e.shiftKey);
@@ -493,7 +599,7 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
   const doc = live?.doc ?? state.doc;
   const zoom = view.zoom;
   const scale = PX_PER_UNIT * zoom;
-  const lw = clamp(1.6 * zoom, 1, 3.2);
+  const lw = Math.max(1.5, 0.04 * BOND_LEN * scale);
   const gridStep = scale * BOND_LEN;
   const stroke = { stroke: 'var(--bond)', strokeWidth: lw, strokeLinecap: 'round' as const };
   const S = (p: Pt) => G.toScreen(view, p);
@@ -505,12 +611,13 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
     selObjects: new Set(selection.objects ?? []),
     hovObjects: new Set<number>(hovObj != null ? [hovObj] : []),
     editingObjectId: editBox?.id ?? null,
+    handles: (state.tool === 'select' || state.tool === 'text') && !editBox,
   };
 
   // template shadow: follows the pointer on desktop (touch commits on tap without a preview)
   let shadow: Doc | null = null;
   if (state.tool === 'template' && tplAt && !live) {
-    const res = templateDoc(state.doc, state.template, state.templateRotation, G.hitTest(state.doc, tplAt.m.x, tplAt.m.y, 1 / Math.min(1, zoom)), tplAt.m, tplAt.shift);
+    const res = templateDoc(state.doc, state.template, state.templateRotation, G.hitTest(state.doc, tplAt.m.x, tplAt.m.y, 1 / Math.min(1, zoom), labelHits(state.doc)), tplAt.m, tplAt.shift);
     if (res) shadow = newPart(state.doc, res);
   }
 
@@ -526,7 +633,7 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
         onPointerLeave={() => { if (!g.current) { setHover(null); setHovObj(null); setTplAt(null); } }}
         onDoubleClick={onDoubleClick}
         onContextMenu={onCtx}
-        style={{ width: '100%', height: '100%', display: 'block', touchAction: 'none', userSelect: 'none', background: 'var(--canvas-bg)', cursor: state.tool === 'select' ? 'default' : state.tool === 'text' ? 'text' : 'crosshair' }}
+        style={{ width: '100%', height: '100%', display: 'block', touchAction: 'none', userSelect: 'none', background: 'var(--canvas-bg)', cursor: state.tool === 'select' ? 'default' : state.tool === 'text' ? 'text' : state.tool === 'pan' ? 'grab' : 'crosshair' }}
       >
         {gridStep >= 10 && (
           <>
@@ -542,6 +649,9 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
           <DocView doc={doc} scale={scale} marks={marks} analysis={analysis} showStereo={state.showStereo} scheme={atomColors} />
           {shadow && <g style={{ opacity: 0.4, pointerEvents: 'none' }}><DocView doc={shadow} scale={scale} scheme={atomColors} /></g>}
         </g>
+        {live?.stroke && (
+          <path d={strokePath(live.stroke.pts, scale)} transform={`translate(${view.x} ${view.y})`} style={{ fill: 'none', stroke: live.stroke.color, strokeWidth: Math.max(0.5, live.stroke.width * scale), strokeLinecap: 'round', strokeLinejoin: 'round', pointerEvents: 'none' }} />
+        )}
         {live?.line && (() => {
           const A = S(live.line.a), B = S(live.line.b);
           return <line x1={A.x} y1={A.y} x2={B.x} y2={B.y} style={{ ...stroke, strokeDasharray: '4 3', opacity: 0.6 }} />;
@@ -565,7 +675,7 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
       </svg>
       {editBox && (() => {
         const pos = S({ x: editBox.x, y: editBox.y });
-        const sw = Math.max(80, editBox.w * scale);
+        const sw = editBox.w * scale;
         const lines = G.wrapText(editBox.text || ' ', editBox.w * PX_PER_UNIT, editBox.fontSize, editBox.bold);
         const tfs = editBox.fontSize * zoom;
         const sh = Math.max(tfs * 1.6, (lines.length + 0.3) * tfs * G.TEXT_LINE_HEIGHT) + 6;
@@ -593,9 +703,10 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
               }
             }}
             style={{
-              left: pos.x,
-              top: pos.y,
-              width: sw,
+              // border 1 + padding 2 each side: the inner text box is exactly w wide, so the wrapping matches the SVG text
+              left: pos.x - 3,
+              top: pos.y - 1,
+              width: sw + 6,
               minHeight: sh,
               fontSize: tfs,
               lineHeight: G.TEXT_LINE_HEIGHT,

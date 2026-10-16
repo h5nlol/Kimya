@@ -9,7 +9,7 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
     ['Ctrl+A', 'Select All'],
     ['Del', 'Delete selection (or the hovered atom or bond)'],
     ['Ctrl+Del', 'Clear'],
-    ['Esc', 'Close the 3D Viewer; otherwise back to Select/Move'],
+    ['Esc', 'Close the 3D Viewer; otherwise back to Select/Move (also finishes editing a text box)'],
     ['Tab', 'Rotate the template 30° (while placing a template)'],
     ['F5', 'Template Window'],
     ['F6', 'Table of Radicals'],
@@ -19,6 +19,9 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
     ['Ctrl+O', 'Open a saved document'],
     ['Ctrl+Alt+N', 'New document'],
     ['Ctrl+Alt+0', 'Fit to Window (show the whole drawing)'],
+    ['T', 'Text tool (while the pointer is over the canvas)'],
+    ['Shift+P / Shift+E', 'Pen / Eraser (freehand drawing layer)'],
+    ['Space+drag', 'Pan the view (from any tool)'],
   ] },
   { title: 'On the hovered atom', rows: [
     ['C N O S P F H I', 'Set the element'],

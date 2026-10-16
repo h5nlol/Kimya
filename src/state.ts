@@ -81,7 +81,7 @@ export function reducer(s: AppState, a: Action): AppState {
       };
     case 'deleteSelection': return deleteSel(s);
     case 'clear':
-      return s.doc.atoms.length || s.doc.bonds.length || (s.doc.objects?.length ?? 0) > 0
+      return M.hasContent(s.doc) || s.doc.bonds.length
         ? edit(s, M.emptyDoc(), { atoms: [], bonds: [], objects: [] })
         : s;
     case 'copy': {
@@ -100,6 +100,9 @@ export function reducer(s: AppState, a: Action): AppState {
     }
     case 'setTemplate': return { ...s, template: a.template, tool: 'template' };
     case 'load': return { ...s, doc: a.doc, past: [], future: [], selection: { atoms: [], bonds: [], objects: [] }, hover: null };
+    case 'addStroke': return a.pts.length >= 2 ? edit(s, M.addStroke(s.doc, a.pts, a.color, a.width).doc) : s;
+    case 'eraseStrokes': return change(s, M.eraseStrokes(s.doc, a.ids));
+    case 'clearStrokes': return change(s, M.clearStrokes(s.doc));
     case 'toggleStereo': return { ...s, showStereo: !s.showStereo };
     case 'cycleTemplateRotation': return { ...s, templateRotation: (s.templateRotation + 30) % 360 };
     case 'flip': return change(s, M.flipDoc(s.doc, selectedAtomIds(s), a.axis));

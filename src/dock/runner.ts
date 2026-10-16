@@ -1,125 +1,88 @@
-// Main-thread runner for docking jobs
-// Spawns dock.worker.ts, handles progress, cancellation, and parses results into DockResult.
-
-import type {
-  DockingAtom,
-  DockingBox,
-  DockProfile,
-  DockProgress,
-  DockResult,
-  VinaWorkerMsgIn,
-  VinaWorkerMsgOut,
-} from './types';
-import type { InputAtom } from './templates';
+// Main-thread side of docking: spawns dock.worker.ts, forwards progress, supports cancel, and turns the output into a DockResult.
+import type { DockingBox, DockProfile, DockProgress, DockResult, LigandPrep, ReceptorPrep, RefLigand, VinaWorkerMsgIn, VinaWorkerMsgOut } from './types';
 import { parseVinaOutput } from './results';
 import { findHBonds, findInteractingResidues } from './interactions';
 
 export interface DockRunnerHandle {
   promise: Promise<DockResult>;
+  /** Terminates the worker (and with it the engine's threads). The promise rejects with a CancelledError. */
   cancel: () => void;
 }
 
-/**
- * Execute molecular docking in a background Web Worker.
- */
-export function runDocking(
-  receptorPdbqt: string,
-  ligandPdbqt: string,
-  box: DockingBox,
-  profile: DockProfile,
-  receptorAtoms: InputAtom[],
-  crystalAtoms?: DockingAtom[],
-  onProgress?: (progress: DockProgress) => void,
-  cpu?: number,
-  seed?: number
-): DockRunnerHandle {
-  let worker: Worker | null = new Worker(
-    new URL('./dock.worker.ts', import.meta.url),
-    { type: 'module' }
-  );
+export class CancelledError extends Error {
+  constructor() {
+    super('Docking cancelled');
+    this.name = 'CancelledError';
+  }
+}
 
-  let isCancelled = false;
+export type DockJob = {
+  receptor: ReceptorPrep;
+  ligand: LigandPrep;
+  box: DockingBox;
+  profile: DockProfile;
+  /** Co-crystal ligand: when the docked molecule is the same molecule, poses get an RMSD to it. */
+  reference?: RefLigand | null;
+  onProgress?: (p: DockProgress) => void;
+  cpu?: number;
+  seed?: number;
+};
 
-  const cancel = () => {
-    if (worker) {
-      isCancelled = true;
+export function runDocking(job: DockJob): DockRunnerHandle {
+  const worker = new Worker(new URL('./dock.worker.ts', import.meta.url), { type: 'module' });
+  let settle!: { resolve: (r: DockResult) => void; reject: (e: Error) => void };
+  const promise = new Promise<DockResult>((resolve, reject) => { settle = { resolve, reject }; });
+  let finished = false;
+  const end = () => { finished = true; worker.terminate(); };
+
+  worker.onmessage = (e: MessageEvent<VinaWorkerMsgOut>) => {
+    if (finished) return;
+    const m = e.data;
+    if (m.type === 'PROGRESS') {
+      job.onProgress?.({ percent: m.percent, text: m.text });
+    } else if (m.type === 'DONE') {
+      end();
       try {
-        worker.postMessage({ type: 'CANCEL' } satisfies VinaWorkerMsgIn);
-      } catch {
-        // ignore
+        const poses = parseVinaOutput(m.outPdbqt, job.ligand, job.reference);
+        if (!poses.length) throw new Error('Docking finished without any pose.');
+        settle.resolve({
+          poses,
+          interactingResidues: findInteractingResidues(job.receptor.atoms, poses[0].atoms),
+          hBonds: findHBonds(job.receptor.atoms, poses[0].atoms),
+          durationMs: m.durationMs,
+          threads: m.threads,
+          box: job.box,
+          profile: job.profile,
+        });
+      } catch (err) {
+        settle.reject(err instanceof Error ? err : new Error(String(err)));
       }
-      worker.terminate();
-      worker = null;
+    } else {
+      end();
+      settle.reject(new Error(m.error));
     }
   };
+  worker.onerror = (e) => {
+    if (finished) return;
+    end();
+    settle.reject(new Error(`Docking worker failed${e.message ? `: ${e.message}` : ''}`));
+  };
+  worker.postMessage({
+    type: 'START_DOCK',
+    receptorPdbqt: job.receptor.pdbqt,
+    ligandPdbqt: job.ligand.pdbqt,
+    box: job.box,
+    profile: job.profile,
+    cpu: job.cpu,
+    seed: job.seed,
+  } satisfies VinaWorkerMsgIn);
 
-  const promise = new Promise<DockResult>((resolve, reject) => {
-    if (!worker) {
-      reject(new Error('Docking worker failed to initialize'));
-      return;
-    }
-
-    worker.onmessage = (e: MessageEvent<VinaWorkerMsgOut>) => {
-      const msg = e.data;
-      if (isCancelled) return;
-
-      if (msg.type === 'PROGRESS') {
-        onProgress?.({
-          percent: msg.percent,
-          stars: msg.stars,
-          text: msg.text,
-        });
-      } else if (msg.type === 'DONE') {
-        try {
-          const poses = parseVinaOutput(msg.outPdbqt, crystalAtoms);
-          const topPose = poses[0];
-          const topAtoms = topPose ? topPose.atoms : [];
-
-          const interactingResidues = findInteractingResidues(receptorAtoms, topAtoms, 4.0);
-          const hBonds = findHBonds(receptorAtoms, topAtoms);
-
-          resolve({
-            poses,
-            interactingResidues,
-            hBonds,
-            stdout: msg.stdout,
-            stderr: msg.stderr,
-            durationMs: msg.durationMs,
-            box,
-            profile,
-          });
-        } catch (err) {
-          reject(err);
-        } finally {
-          worker?.terminate();
-          worker = null;
-        }
-      } else if (msg.type === 'ERROR') {
-        worker?.terminate();
-        worker = null;
-        reject(new Error(msg.error));
-      }
-    };
-
-    worker.onerror = (err) => {
-      console.error('Worker onerror:', err.message, err.filename, err.lineno, err);
-      if (isCancelled) return;
-      worker?.terminate();
-      worker = null;
-      const detail = err.message || (err.filename ? `${err.filename}:${err.lineno}` : 'unknown worker error');
-      reject(new Error(`Worker execution error: ${detail}`));
-    };
-
-    worker.postMessage({
-      type: 'START_DOCK',
-      receptorPdbqt,
-      ligandPdbqt,
-      box,
-      profile,
-      cpu,
-      seed,
-    } satisfies VinaWorkerMsgIn);
-  });
-
-  return { promise, cancel };
+  return {
+    promise,
+    cancel: () => {
+      if (finished) return;
+      end();
+      settle.reject(new CancelledError());
+    },
+  };
 }

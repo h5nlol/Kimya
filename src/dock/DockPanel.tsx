@@ -1,601 +1,375 @@
 /**
- * DockPanel component for Kimya (browser-based ChemSketch-style editor).
- * AutoDock Vina 1.2.3 WebAssembly (Webina 1.0.5) client-side molecular docking.
+ * DockPanel: dock the drawn molecule into the loaded protein structure with AutoDock Vina 1.2.3 (Webina 1.0.5 WASM, in a Web Worker).
  *
- * Props:
- * @param doc - Current Doc from the 2D sketcher canvas
- * @param structure - The loaded protein structure text and format ({ text: string; format?: 'pdb' | 'cif' | 'mmcif' }) or null
- * @param coCrystalLigand - Optional ID of the co-crystallized ligand (e.g. 'MK1')
- * @param onSelectPose - Callback when a docking pose is selected (passes DockingPose or null)
- * @param onShowEntry - Callback for the 2-second entry illustration animation
- * @param phone - Optional flag for mobile viewport (<= 767px)
+ * Props
+ *  - doc            Current 2D drawing; its largest fragment is docked (3D conformer is made in the OpenChemLib worker).
+ *  - structure      Loaded structure as PDB or mmCIF text (`format` is informational, the parser detects it), or null while loading.
+ *  - coCrystalLigand  Component id (e.g. 'MK1') whose bounding box defines the docking box. Omitted: the largest co-crystal ligand
+ *                   in the file is used; with none, the box starts at the protein centroid and is set by hand.
+ *                   If the drawn molecule is that ligand, poses also show the heavy-atom RMSD to the crystal pose.
+ *  - phone          Phone layout (also detected from the viewport). Phones default to the Quick profile and see a battery warning.
+ *  - onSelectPose   Called with the chosen pose (top pose when a run finishes) or null when results are cleared.
+ *  - onShowEntry    Called every animation frame of "Show entry (illustration)" with the interpolated atoms; the last frame is the pose.
+ *  - onBoxChange    Called with the current box (for a wireframe in the 3D view) whenever it changes.
+ *  - onResult       Called with the full result (poses, H-bonds, interacting residues) or null.
+ *  - seed           Fixed Vina random seed (tests / reproducible runs); omitted = random.
  */
-
-import { useEffect, useRef, useState } from 'react';
-import {
-  Play,
-  RotateCcw,
-  Square,
-  AlertTriangle,
-  HelpCircle,
-  ChevronDown,
-  ChevronRight,
-  Info,
-} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Info, Play, Square } from 'lucide-react';
 import type { Doc } from '../types';
-import type {
-  DockingAtom,
-  DockingBox,
-  DockingPose,
-  DockProfile,
-  DockProgress,
-  DockResult,
-} from './types';
-import {
-  computeDockingBox,
-  docToLigandPdbqt,
-  extractLigandFromPdb,
-  parseProteinAtoms,
-  pdbToReceptorPdbqt,
-} from './prep';
-import { type DockRunnerHandle, runDocking } from './runner';
-import {
-  ENTRY_ANIMATION_DURATION_MS,
-  ENTRY_ILLUSTRATION_LABEL,
-  interpolateEntryPose,
-} from './entry';
+import type { DockingAtom, DockingBox, DockingPose, DockProfile, DockProgress, DockResult } from './types';
+import { docToLigandPdbqt, findCoCrystalLigand, listCoCrystalLigands, parseProteinAtoms, prepareReceptor } from './prep';
+import { CancelledError, type DockRunnerHandle, runDocking } from './runner';
+import { ENTRY_ANIMATION_DURATION_MS, ENTRY_ILLUSTRATION_LABEL, interpolateEntryPose } from './entry';
 
 export type DockPanelProps = {
   doc: Doc;
   structure: { text: string; format?: 'pdb' | 'cif' | 'mmcif' } | null;
   coCrystalLigand?: string;
+  phone?: boolean;
   onSelectPose?: (pose: DockingPose | null) => void;
   onShowEntry?: (atoms: DockingAtom[]) => void;
-  phone?: boolean;
-  externalResult?: DockResult | null;
+  onBoxChange?: (box: DockingBox) => void;
+  onResult?: (result: DockResult | null) => void;
+  seed?: number;
 };
 
-export function DockPanel({
-  doc,
-  structure,
-  coCrystalLigand,
-  onSelectPose,
-  onShowEntry,
-  phone = false,
-  externalResult,
-}: DockPanelProps) {
-  const isPhone = phone || (typeof window !== 'undefined' && (window.innerWidth <= 767 || window.matchMedia('(max-width: 767px)').matches));
-  // Mobile uses Quick profile by default per SPEC D7
+const PHONE_QUERY = '(max-width: 767px)';
+const PHONE_WARNING = 'Docking on a phone can take minutes and use a lot of battery.';
+const SCORE_NOTE = 'Vina score: an estimate, not a measured binding constant.';
+
+function NumField({ label, value, onCommit, disabled, min, max }: { label: string; value: number; onCommit: (v: number) => void; disabled: boolean; min: number; max: number }) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  return (
+    <label className="dock-field">
+      <span className="dock-sublabel">{label}</span>
+      <input
+        type="number"
+        inputMode="decimal"
+        className="dock-input"
+        value={text}
+        min={min}
+        max={max}
+        step="0.5"
+        disabled={disabled}
+        onChange={(e) => {
+          setText(e.target.value);
+          const v = parseFloat(e.target.value);
+          if (Number.isFinite(v)) onCommit(v);
+        }}
+        onBlur={() => setText(String(value))}
+      />
+    </label>
+  );
+}
+
+export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose, onShowEntry, onBoxChange, onResult, seed }: DockPanelProps) {
+  const isPhone = phone ?? (typeof window !== 'undefined' && window.matchMedia(PHONE_QUERY).matches);
   const [profile, setProfile] = useState<DockProfile>(isPhone ? 'quick' : 'standard');
-  const [ligandSource, setLigandSource] = useState<'drawn' | 'crystal'>('drawn');
-
-  // Docking box coordinates
-  const [box, setBox] = useState<DockingBox>({
-    center: [0, 0, 0],
-    size: [20, 20, 20],
-  });
-  const [boxCustomized, setBoxCustomized] = useState(false);
-
-  // Runner state
-  const [running, setRunning] = useState(false);
-  const [progress, setProgress] = useState<DockProgress>({
-    percent: 0,
-    stars: 0,
-    text: '',
-  });
-  const [result, setResult] = useState<DockResult | null>(externalResult ?? null);
-
-  useEffect(() => {
-    if (externalResult !== undefined) {
-      setResult(externalResult);
-    }
-  }, [externalResult]);
-  const [selectedPoseIdx, setSelectedPoseIdx] = useState(0);
+  const [phase, setPhase] = useState<'idle' | 'preparing' | 'running'>('idle');
+  const [progress, setProgress] = useState<DockProgress>({ percent: 0, text: '' });
+  const [result, setResult] = useState<DockResult | null>(null);
+  const [sel, setSel] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [boxOpen, setBoxOpen] = useState(false);
+  const [bondsOpen, setBondsOpen] = useState(true);
+  const [contactsOpen, setContactsOpen] = useState(true);
+  const [animating, setAnimating] = useState(false);
+  const [customBox, setCustomBox] = useState<DockingBox | null>(null);
 
-  // Details accordion
-  const [showBoxDetails, setShowBoxDetails] = useState(false);
-  const [showHBonds, setShowHBonds] = useState(true);
-  const [showContacts, setShowContacts] = useState(true);
+  const runId = useRef(0);
+  const runner = useRef<DockRunnerHandle | null>(null);
+  const raf = useRef<number | null>(null);
+  const cb = useRef({ onSelectPose, onShowEntry, onBoxChange, onResult });
+  cb.current = { onSelectPose, onShowEntry, onBoxChange, onResult };
 
-  // Entry animation illustration state
-  const [illustrationActive, setIllustrationActive] = useState(false);
-  const [entryProgress, setEntryProgress] = useState(0);
+  // Parse once per structure: atoms, the reference ligand that defines the box, and a fallback box
+  const parsed = useMemo(() => {
+    if (!structure?.text) return null;
+    const atoms = parseProteinAtoms(structure.text);
+    const id = coCrystalLigand ?? listCoCrystalLigands(atoms)[0];
+    const ref = id ? findCoCrystalLigand(atoms, id) : null;
+    const prot = atoms.filter((a) => !a.isHet && a.el !== 'H');
+    const c = prot.reduce((s, a) => [s[0] + a.x, s[1] + a.y, s[2] + a.z], [0, 0, 0]).map((v) => Math.round((v / (prot.length || 1)) * 1000) / 1000);
+    const fallback: DockingBox = { center: [c[0], c[1], c[2]], size: [22, 22, 22] };
+    return { atoms, ref, fallback };
+  }, [structure?.text, coCrystalLigand]);
 
-  const runnerRef = useRef<DockRunnerHandle | null>(null);
-  const crystalAtomsRef = useRef<DockingAtom[]>([]);
-  const animFrameRef = useRef<number | null>(null);
+  const box: DockingBox = customBox ?? parsed?.ref?.box ?? parsed?.fallback ?? { center: [0, 0, 0], size: [22, 22, 22] };
+  const running = phase !== 'idle';
 
-  // Initialize or update box when structure or co-crystal ligand changes
+  const stopAnimation = () => {
+    if (raf.current !== null) cancelAnimationFrame(raf.current);
+    raf.current = null;
+    setAnimating(false);
+  };
+  const stopRun = () => {
+    runId.current++;
+    runner.current?.cancel();
+    runner.current = null;
+  };
+  const clearResult = () => {
+    stopAnimation();
+    setResult(null);
+    setSel(0);
+    cb.current.onResult?.(null);
+    cb.current.onSelectPose?.(null);
+  };
+
+  // New structure: drop the old box edits, run and results
   useEffect(() => {
-    if (!structure?.text || boxCustomized) return;
+    stopRun();
+    setPhase('idle');
+    setCustomBox(null);
+    setError(null);
+    clearResult();
+    }, [structure?.text, coCrystalLigand]);
+
+  useEffect(() => { cb.current.onBoxChange?.(box); }, [box.center[0], box.center[1], box.center[2], box.size[0], box.size[1], box.size[2]]);
+  useEffect(() => () => { stopRun(); if (raf.current !== null) cancelAnimationFrame(raf.current); }, []);
+
+  const start = async () => {
+    if (!parsed) return;
+    const id = ++runId.current;
+    setError(null);
+    clearResult();
+    setPhase('preparing');
+    setProgress({ percent: 0, text: 'Preparing the receptor and ligand…' });
     try {
-      const ligId = coCrystalLigand || 'MK1';
-      const extracted = extractLigandFromPdb(structure.text, ligId);
-      setBox(extracted.box);
-      crystalAtomsRef.current = extracted.crystalAtoms;
-      if (coCrystalLigand) {
-        setLigandSource('crystal');
-      }
-    } catch {
-      // If ligand not found, calculate box from all atoms or keep default
-      const atoms = parseProteinAtoms(structure.text);
-      if (atoms.length > 0) {
-        setBox(computeDockingBox(atoms.slice(0, 50), 4.5));
-      }
-    }
-  }, [structure, coCrystalLigand, boxCustomized]);
-
-  // Clean up worker and animation on unmount
-  useEffect(() => {
-    return () => {
-      if (runnerRef.current) {
-        runnerRef.current.cancel();
-      }
-      if (animFrameRef.current) {
-        cancelAnimationFrame(animFrameRef.current);
-      }
-    };
-  }, []);
-
-  // Handle pose selection
-  const handleSelectPose = (idx: number) => {
-    setSelectedPoseIdx(idx);
-    if (result && result.poses[idx]) {
-      onSelectPose?.(result.poses[idx]);
+      if (!window.crossOriginIsolated) throw new Error('Docking needs a cross-origin isolated page (HTTPS or localhost). Reload once; if this stays, this browser or host blocks it.');
+      await new Promise((r) => setTimeout(r, 30)); // let the progress UI paint before the synchronous receptor prep
+      const receptor = prepareReceptor(parsed.atoms, box, 12);
+      if (!receptor.atomCount) throw new Error('No protein atoms found in this structure.');
+      const ligand = await docToLigandPdbqt(doc);
+      if (id !== runId.current) return;
+      const handle = runDocking({ receptor, ligand, box, profile, reference: parsed.ref, seed, onProgress: (p) => { if (id === runId.current) setProgress(p); } });
+      runner.current = handle;
+      setPhase('running');
+      const res = await handle.promise;
+      if (id !== runId.current) return;
+      runner.current = null;
+      setResult(res);
+      setSel(0);
+      setPhase('idle');
+      cb.current.onResult?.(res);
+      cb.current.onSelectPose?.(res.poses[0]);
+    } catch (e) {
+      if (id !== runId.current || e instanceof CancelledError) return;
+      runner.current = null;
+      setPhase('idle');
+      setError(e instanceof Error ? e.message : String(e));
     }
   };
 
-  // Start docking execution
-  const handleStartDock = async () => {
-    if (!structure?.text) {
-      setError('Please load a protein structure first.');
+  const cancel = () => {
+    stopRun();
+    setPhase('idle');
+  };
+
+  const choose = (i: number) => {
+    stopAnimation();
+    setSel(i);
+    if (result) cb.current.onSelectPose?.(result.poses[i]);
+  };
+
+  // Entry illustration: only on click, never autoplays
+  const playEntry = () => {
+    const pose = result?.poses[sel];
+    if (!pose) return;
+    stopAnimation();
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      cb.current.onShowEntry?.(pose.atoms);
       return;
     }
-
-    setError(null);
-    setRunning(true);
-    setProgress({ percent: 0, stars: 0, text: 'Preparing structure files…' });
-    setIllustrationActive(false);
-
-    try {
-      // 1. Prepare Receptor PDBQT (protein chains, polar H added, cropped to 12 Å)
-      const recPrep = pdbToReceptorPdbqt(structure.text, box, 12.0);
-      const allProteinAtoms = parseProteinAtoms(structure.text);
-
-      // 2. Prepare Ligand PDBQT
-      let ligandPdbqt = '';
-      let refCrystalAtoms: DockingAtom[] | undefined = undefined;
-
-      if ((ligandSource === 'crystal' || doc.atoms.length === 0) && coCrystalLigand) {
-        const ext = extractLigandFromPdb(structure.text, coCrystalLigand);
-        ligandPdbqt = ext.ligandPdbqt;
-        refCrystalAtoms = ext.crystalAtoms;
-        crystalAtomsRef.current = ext.crystalAtoms;
-      } else {
-        const ligPrep = await docToLigandPdbqt(doc);
-        ligandPdbqt = ligPrep.ligandPdbqt;
-        if (crystalAtomsRef.current.length > 0) {
-          refCrystalAtoms = crystalAtomsRef.current;
-        }
-      }
-
-      // 3. Launch docking worker
-      const handle = runDocking(
-        recPrep.pdbqt,
-        ligandPdbqt,
-        box,
-        profile,
-        allProteinAtoms,
-        refCrystalAtoms,
-        (prog) => setProgress(prog)
-      );
-
-      runnerRef.current = handle;
-      const res = await handle.promise;
-
-      setResult(res);
-      setSelectedPoseIdx(0);
-      setRunning(false);
-      runnerRef.current = null;
-
-      if (res.poses[0]) {
-        onSelectPose?.(res.poses[0]);
-      }
-    } catch (err) {
-      setRunning(false);
-      runnerRef.current = null;
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  // Cancel docking execution
-  const handleCancel = () => {
-    if (runnerRef.current) {
-      runnerRef.current.cancel();
-      runnerRef.current = null;
-    }
-    setRunning(false);
-    setProgress({ percent: 0, stars: 0, text: 'Cancelled' });
-  };
-
-  // Show entry illustration animation (2 seconds, never autoplays)
-  const handlePlayEntry = () => {
-    if (!result || !result.poses[selectedPoseIdx]) return;
-    const finalAtoms = result.poses[selectedPoseIdx].atoms;
-
-    setIllustrationActive(true);
-    setEntryProgress(0);
-
-    const startTime = performance.now();
-
+    setAnimating(true);
+    const t0 = performance.now();
     const frame = (now: number) => {
-      const elapsed = now - startTime;
-      const p = Math.min(1.0, elapsed / ENTRY_ANIMATION_DURATION_MS);
-      setEntryProgress(p);
-
-      const frameAtoms = interpolateEntryPose(finalAtoms, box, p);
-      onShowEntry?.(frameAtoms);
-
-      if (p < 1.0) {
-        animFrameRef.current = requestAnimationFrame(frame);
-      } else {
-        animFrameRef.current = null;
-      }
+      const p = Math.min(1, (now - t0) / ENTRY_ANIMATION_DURATION_MS);
+      cb.current.onShowEntry?.(interpolateEntryPose(pose.atoms, box, p));
+      if (p < 1) raf.current = requestAnimationFrame(frame);
+      else { raf.current = null; setAnimating(false); }
     };
-
-    animFrameRef.current = requestAnimationFrame(frame);
+    raf.current = requestAnimationFrame(frame);
   };
 
-  const selectedPose = result?.poses[selectedPoseIdx];
+  const setCenter = (k: number, v: number) => setCustomBox({ center: box.center.map((c, i) => (i === k ? v : c)) as DockingBox['center'], size: box.size });
+  const setSize = (k: number, v: number) => setCustomBox({ center: box.center, size: box.size.map((c, i) => (i === k ? Math.max(8, Math.min(40, v)) : c)) as DockingBox['size'] });
+
+  const hasLigand = doc.atoms.length > 0;
+  const pose = result?.poses[sel];
+  const bigBox = box.size.some((s) => s > 26);
 
   return (
     <div className="dock-panel">
-      {/* Panel Header */}
       <div className="dock-header">
-        <h3 className="dock-title">Molecular Docking</h3>
-        <span className="dock-badge">Webina 1.0.5</span>
+        <h3 className="dock-title">Docking</h3>
+        <span className="dock-badge">AutoDock Vina 1.2.3</span>
       </div>
 
-      {/* Phone Warning */}
       {isPhone && (
-        <div className="dock-alert dock-alert-warning" role="alert">
-          <AlertTriangle size={15} aria-hidden />
-          <span>Docking on a phone can take minutes and use a lot of battery.</span>
+        <div className="dock-alert" role="note">
+          <AlertTriangle size={16} aria-hidden />
+          <span>{PHONE_WARNING}</span>
         </div>
       )}
 
-      {/* Profile & Source Controls */}
       <div className="dock-section">
         <div className="dock-row">
-          <label className="dock-label" htmlFor="dock-profile-select">Profile:</label>
-          <div className="dock-toggle-group" id="dock-profile-select">
-            <button
-              type="button"
-              className={`dock-toggle-btn ${profile === 'quick' ? 'active' : ''}`}
-              onClick={() => setProfile('quick')}
-              disabled={running}
-            >
-              Quick (exh 2)
-            </button>
-            <button
-              type="button"
-              className={`dock-toggle-btn ${profile === 'standard' ? 'active' : ''}`}
-              onClick={() => setProfile('standard')}
-              disabled={running}
-            >
-              Standard (exh 8)
-            </button>
+          <span className="dock-label" id="dock-profile-label">Profile</span>
+          <div className="dock-toggle-group" role="group" aria-labelledby="dock-profile-label">
+            <button type="button" className="dock-toggle-btn" aria-pressed={profile === 'quick'} disabled={running} onClick={() => setProfile('quick')}>Quick</button>
+            <button type="button" className="dock-toggle-btn" aria-pressed={profile === 'standard'} disabled={running} onClick={() => setProfile('standard')}>Standard</button>
           </div>
         </div>
-
-        {coCrystalLigand && (
-          <div className="dock-row">
-            <label className="dock-label">Ligand:</label>
-            <div className="dock-toggle-group">
-              <button
-                type="button"
-                className={`dock-toggle-btn ${ligandSource === 'drawn' ? 'active' : ''}`}
-                onClick={() => setLigandSource('drawn')}
-                disabled={running}
-              >
-                Drawn Molecule
-              </button>
-              <button
-                type="button"
-                className={`dock-toggle-btn ${ligandSource === 'crystal' ? 'active' : ''}`}
-                onClick={() => setLigandSource('crystal')}
-                disabled={running}
-              >
-                Redock {coCrystalLigand}
-              </button>
-            </div>
-          </div>
-        )}
+        <div className="dock-hint">{profile === 'quick' ? 'Exhaustiveness 2, up to 2 threads: a fast first look, it can miss the best pose of a flexible ligand.' : 'Exhaustiveness 8, up to 8 threads: slower, more reliable.'} Up to 9 poses.</div>
       </div>
 
-      {/* Grid Box Accordion */}
       <div className="dock-section">
-        <button
-          type="button"
-          className="dock-accordion-header"
-          onClick={() => setShowBoxDetails(!showBoxDetails)}
-        >
-          {showBoxDetails ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          <span>Binding Box (Å)</span>
-          <span className="dock-box-summary">
-            [{box.size[0]} × {box.size[1]} × {box.size[2]}]
-          </span>
+        <button type="button" className="dock-accordion-header" aria-expanded={boxOpen} onClick={() => setBoxOpen((v) => !v)}>
+          {boxOpen ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+          <span>Binding box (Å)</span>
+          <span className="dock-box-summary">{box.size.join(' × ')}</span>
         </button>
-
-        {showBoxDetails && (
+        <div className="dock-hint">
+          {parsed?.ref ? `Around the co-crystal ligand ${parsed.ref.resName} (+4.5 Å per side, 16–26 Å).` : parsed ? 'No co-crystal ligand found: set the box by hand.' : 'Waiting for the structure…'}
+        </div>
+        {boxOpen && (
           <div className="dock-box-editor">
             <div className="dock-grid-3">
-              <div>
-                <label className="dock-sublabel">Center X</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  className="dock-input"
-                  value={box.center[0]}
-                  onChange={(e) => {
-                    setBoxCustomized(true);
-                    setBox({ ...box, center: [parseFloat(e.target.value) || 0, box.center[1], box.center[2]] });
-                  }}
-                  disabled={running}
-                />
-              </div>
-              <div>
-                <label className="dock-sublabel">Center Y</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  className="dock-input"
-                  value={box.center[1]}
-                  onChange={(e) => {
-                    setBoxCustomized(true);
-                    setBox({ ...box, center: [box.center[0], parseFloat(e.target.value) || 0, box.center[2]] });
-                  }}
-                  disabled={running}
-                />
-              </div>
-              <div>
-                <label className="dock-sublabel">Center Z</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  className="dock-input"
-                  value={box.center[2]}
-                  onChange={(e) => {
-                    setBoxCustomized(true);
-                    setBox({ ...box, center: [box.center[0], box.center[1], parseFloat(e.target.value) || 0] });
-                  }}
-                  disabled={running}
-                />
-              </div>
+              {['x', 'y', 'z'].map((ax, k) => <NumField key={ax} label={`Centre ${ax}`} value={box.center[k]} onCommit={(v) => setCenter(k, v)} disabled={running} min={-9999} max={9999} />)}
             </div>
-
             <div className="dock-grid-3">
-              <div>
-                <label className="dock-sublabel">Size X</label>
-                <input
-                  type="number"
-                  step="1"
-                  min="16"
-                  max="26"
-                  className="dock-input"
-                  value={box.size[0]}
-                  onChange={(e) => {
-                    setBoxCustomized(true);
-                    setBox({ ...box, size: [parseFloat(e.target.value) || 20, box.size[1], box.size[2]] });
-                  }}
-                  disabled={running}
-                />
-              </div>
-              <div>
-                <label className="dock-sublabel">Size Y</label>
-                <input
-                  type="number"
-                  step="1"
-                  min="16"
-                  max="26"
-                  className="dock-input"
-                  value={box.size[1]}
-                  onChange={(e) => {
-                    setBoxCustomized(true);
-                    setBox({ ...box, size: [box.size[0], parseFloat(e.target.value) || 20, box.size[2]] });
-                  }}
-                  disabled={running}
-                />
-              </div>
-              <div>
-                <label className="dock-sublabel">Size Z</label>
-                <input
-                  type="number"
-                  step="1"
-                  min="16"
-                  max="26"
-                  className="dock-input"
-                  value={box.size[2]}
-                  onChange={(e) => {
-                    setBoxCustomized(true);
-                    setBox({ ...box, size: [box.size[0], box.size[1], parseFloat(e.target.value) || 20] });
-                  }}
-                  disabled={running}
-                />
-              </div>
+              {['x', 'y', 'z'].map((ax, k) => <NumField key={ax} label={`Size ${ax}`} value={box.size[k]} onCommit={(v) => setSize(k, v)} disabled={running} min={8} max={40} />)}
             </div>
-            <div className="dock-hint">Padding 4.5 Å per face, clamped to 16–26 Å</div>
+            {bigBox && <div className="dock-hint">Boxes over 26 Å search a larger space: slower and less precise.</div>}
           </div>
         )}
       </div>
 
-      {/* Action / Progress Bar */}
-      <div className="dock-section dock-actions">
+      <div className="dock-section">
+        <div className="dock-ligand-line">
+          Ligand: {hasLigand ? 'the drawn molecule (largest fragment, as drawn: neutral, not protonated)' : 'draw a molecule first'}
+        </div>
         {!running ? (
-          <button
-            type="button"
-            className="dock-btn-primary"
-            onClick={handleStartDock}
-            disabled={!structure?.text}
-          >
-            <Play size={15} />
-            <span>Start Docking</span>
+          <button type="button" className="dock-btn dock-btn-primary" onClick={start} disabled={!parsed || !hasLigand}>
+            <Play size={16} aria-hidden />
+            <span>Start docking</span>
           </button>
         ) : (
-          <button
-            type="button"
-            className="dock-btn-danger"
-            onClick={handleCancel}
-          >
-            <Square size={14} />
+          <button type="button" className="dock-btn" onClick={cancel}>
+            <Square size={14} aria-hidden />
             <span>Cancel</span>
           </button>
         )}
-
         {running && (
           <div className="dock-progress-wrap">
-            <div className="dock-progress-bar-bg">
-              <div
-                className="dock-progress-bar-fill"
-                style={{ width: `${Math.max(5, progress.percent)}%` }}
-              />
+            <div className="dock-progress-bar-bg" role="progressbar" aria-label="Docking progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent}>
+              <div className="dock-progress-bar-fill" style={{ width: `${progress.percent}%` }} />
             </div>
-            <div className="dock-progress-text">{progress.text || `Docking… ${progress.percent}%`}</div>
+            <div className="dock-progress-text" aria-live="polite">{progress.text}</div>
           </div>
         )}
-
         {error && (
           <div className="dock-alert dock-alert-error" role="alert">
-            <AlertTriangle size={15} />
+            <AlertTriangle size={16} aria-hidden />
             <span>{error}</span>
           </div>
         )}
       </div>
 
-      {/* Entry Illustration Banner */}
-      {illustrationActive && (
-        <div className="dock-illustration-banner" role="status">
-          <Info size={14} />
-          <span>{ENTRY_ILLUSTRATION_LABEL}</span>
-        </div>
-      )}
-
-      {/* Results Section */}
-      {result && result.poses.length > 0 && (
+      {result && pose && (
         <div className="dock-section dock-results">
           <div className="dock-results-header">
             <h4 className="dock-subtitle">Poses ({result.poses.length})</h4>
-            <span className="dock-duration">{(result.durationMs / 1000).toFixed(1)}s</span>
+            <span className="dock-duration">{(result.durationMs / 1000).toFixed(1)} s, {result.threads} thread{result.threads === 1 ? '' : 's'}</span>
           </div>
-
-          <div className="dock-note">
-            Vina score: an estimate, not a measured binding constant.
-          </div>
-
-          {/* Pose Table */}
+          <div className="dock-note">{SCORE_NOTE}</div>
+          <div className="dock-table-wrap">
           <table className="dock-table">
             <thead>
               <tr>
-                <th>Mode</th>
-                <th>Affinity (kcal/mol)</th>
-                <th>RMSD (l.b.)</th>
-                <th>RMSD (u.b.)</th>
-                {result.poses[0]?.rmsdToCrystal !== undefined && <th>Crystal RMSD</th>}
+                <th scope="col">Pose</th>
+                <th scope="col">kcal/mol</th>
+                <th scope="col" title="RMSD lower bound to the best pose">RMSD l.b.</th>
+                <th scope="col" title="RMSD upper bound to the best pose">RMSD u.b.</th>
+                {result.poses[0].rmsdToCrystal !== undefined && <th scope="col" title="Heavy-atom RMSD to the co-crystal ligand">vs crystal</th>}
               </tr>
             </thead>
             <tbody>
-              {result.poses.map((p, idx) => (
-                <tr
-                  key={p.mode}
-                  className={`dock-row-selectable ${selectedPoseIdx === idx ? 'selected' : ''}`}
-                  onClick={() => handleSelectPose(idx)}
-                >
-                  <td className="dock-cell-mode">#{p.mode}</td>
+              {result.poses.map((p, i) => (
+                <tr key={p.mode} className={i === sel ? 'dock-row-selectable selected' : 'dock-row-selectable'} onClick={() => choose(i)}>
+                  <td>
+                    <button type="button" className="dock-pose-btn" aria-pressed={i === sel} aria-label={`Pose ${p.mode}, ${p.affinityKcalMol} kcal/mol`} onClick={(e) => { e.stopPropagation(); choose(i); }}>
+                      #{p.mode}
+                    </button>
+                  </td>
                   <td className="dock-cell-affinity">{p.affinityKcalMol.toFixed(1)}</td>
                   <td>{p.rmsdLowerBound.toFixed(2)}</td>
                   <td>{p.rmsdUpperBound.toFixed(2)}</td>
                   {p.rmsdToCrystal !== undefined && (
-                    <td className={`dock-cell-crystal ${p.rmsdToCrystal <= 2.5 ? 'pass' : ''}`}>
-                      {p.rmsdToCrystal.toFixed(2)} Å
+                    <td className="dock-cell-crystal">
+                      {p.rmsdToCrystal.toFixed(2)} Å{p.rmsdToCrystal <= 2.5 && <Check size={12} aria-label="within 2.5 Å" />}
                     </td>
                   )}
                 </tr>
               ))}
             </tbody>
           </table>
-
-          {/* Show entry (illustration) button */}
-          <div className="dock-entry-controls">
-            <button
-              type="button"
-              className="dock-btn-secondary"
-              onClick={handlePlayEntry}
-              title="Show 2-second entry interpolation into binding pocket"
-            >
-              {illustrationActive && entryProgress < 1.0 ? <RotateCcw size={14} /> : <Play size={14} />}
-              <span>Show entry (illustration)</span>
-            </button>
           </div>
 
-          {/* Hydrogen Bonds */}
-          {result.hBonds && (
-            <div className="dock-subblock">
-              <button
-                type="button"
-                className="dock-accordion-header"
-                onClick={() => setShowHBonds(!showHBonds)}
-              >
-                {showHBonds ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                <span>H-Bonds ({result.hBonds.length})</span>
-              </button>
-              {showHBonds && (
-                <div className="dock-hbonds-list">
-                  {result.hBonds.length === 0 ? (
-                    <div className="dock-muted">No hydrogen bonds detected under 3.5 Å / 120°</div>
-                  ) : (
-                    result.hBonds.map((hb, i) => (
-                      <div key={i} className="dock-hbond-item">
-                        <span className="dock-hbond-donor">{hb.donorRes}:{hb.donorAtom}</span>
-                        <span className="dock-hbond-arrow">→</span>
-                        <span className="dock-hbond-acceptor">{hb.acceptorRes}:{hb.acceptorAtom}</span>
-                        <span className="dock-hbond-metrics">{hb.distance} Å ({hb.angle}°)</span>
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
+          <div className="dock-entry">
+            <button type="button" className="dock-btn" onClick={playEntry} disabled={animating}>
+              <Play size={14} aria-hidden />
+              <span>Show entry (illustration)</span>
+            </button>
+            <div className="dock-illustration-banner" role="note">
+              <Info size={14} aria-hidden />
+              <span>{ENTRY_ILLUSTRATION_LABEL}</span>
             </div>
-          )}
+          </div>
 
-          {/* Interacting Residues */}
-          {result.interactingResidues && (
-            <div className="dock-subblock">
-              <button
-                type="button"
-                className="dock-accordion-header"
-                onClick={() => setShowContacts(!showContacts)}
-              >
-                {showContacts ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                <span>Interacting Residues within 4 Å ({result.interactingResidues.length})</span>
-              </button>
-              {showContacts && (
-                <div className="dock-contacts-chips">
-                  {result.interactingResidues.map((r, i) => (
-                    <span key={i} className="dock-chip" title={`Min distance: ${r.minDistance} Å`}>
-                      {r.label} <small>({r.minDistance}Å)</small>
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+          <div className="dock-subblock">
+            <button type="button" className="dock-accordion-header" aria-expanded={bondsOpen} onClick={() => setBondsOpen((v) => !v)}>
+              {bondsOpen ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+              <span>H-bonds, pose #1 ({result.hBonds.length})</span>
+            </button>
+            {bondsOpen && (
+              <div className="dock-hbonds-list">
+                {result.hBonds.length === 0 ? (
+                  <div className="dock-muted">None within 3.5 Å and 120°.</div>
+                ) : (
+                  result.hBonds.map((h, i) => (
+                    <div key={i} className="dock-hbond-item">
+                      <span>{h.donorRes}:{h.donorAtom}</span>
+                      <span className="dock-hbond-arrow" aria-hidden>→</span>
+                      <span>{h.acceptorRes}:{h.acceptorAtom}</span>
+                      <span className="dock-hbond-metrics">{h.distance} Å, {h.angle}°</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="dock-subblock">
+            <button type="button" className="dock-accordion-header" aria-expanded={contactsOpen} onClick={() => setContactsOpen((v) => !v)}>
+              {contactsOpen ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+              <span>Residues within 4 Å, pose #1 ({result.interactingResidues.length})</span>
+            </button>
+            {contactsOpen && (
+              <div className="dock-contacts-chips">
+                {result.interactingResidues.map((r) => (
+                  <span key={`${r.chain}${r.resSeq}${r.resName}`} className="dock-chip" title={`Closest atom ${r.minDistance} Å`}>{r.label}</span>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
-      {/* Assumptions note */}
       <div className="dock-footer-note">
-        Receptor polar hydrogens added at physiological pH ≈ 7.4 (Asp/Glu deprotonated, His as HIE).
+        Receptor: protein chains only, polar hydrogens added for pH ≈ 7.4 (Asp/Glu deprotonated, His as HIE), no waters or ligands. Rigid receptor, flexible ligand.
       </div>
     </div>
   );

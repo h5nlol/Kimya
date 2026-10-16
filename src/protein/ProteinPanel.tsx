@@ -1,56 +1,45 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ChevronLeft, ChevronRight, Info, Loader2, Search, X } from 'lucide-react';
-import { PAGE_SIZE, details, fetchLigandSmiles, fetchStructure, search } from './rcsb';
+import { ChevronLeft, ChevronRight, FlaskConical, Info, Loader2, Search, X } from 'lucide-react';
+import type { Doc } from '../types';
+import { PAGE_SIZE, details, fetchLigandSmiles, fetchStructure, fetchStructureText, fmtResolution, search } from './rcsb';
 import type { EntryRow, StructureFile } from './rcsb';
-import type { SiteLigand } from './molstar';
+import type { BoxSpec, HBondSeg, PoseAtom, SiteLigand } from './molstar';
+import type { DockResult } from '../dock/types';
 import type { FocusReq } from './ProteinViewer';
 import { ProteinInfoCard } from './ProteinInfoCard';
+import type { DrawMsg } from './ProteinInfoCard';
 
-// Thin wrapper only; the Mol* chunk itself is imported inside ProteinViewer when it first mounts.
+// Thin wrappers only; the Mol* chunk is imported inside ProteinViewer, the docking engine inside DockPanel, each when first shown.
 const ProteinViewer = lazy(() => import('./ProteinViewer').then((m) => ({ default: m.ProteinViewer })));
+const DockPanel = lazy(() => import('../dock/DockPanel').then((m) => ({ default: m.DockPanel })));
 
 type Props = {
   phone: boolean;
   active: boolean;
+  /** The 2D drawing: DockPanel docks it ("Drawn molecule"). */
+  doc: Doc;
   onLoaded?: (id: string) => void;
+  /** Inserts a SMILES into the 2D canvas via src/ui/structure.ts; resolves false when it could not be read. */
+  onInsertSmiles: (smiles: string) => Promise<boolean>;
+  /** Show the 2D canvas again (restore the maximized pane on desktop, close the sheet on phone). */
+  onShow2D: () => void;
 };
 type Results = { query: string; page: number; total: number; rows: EntryRow[] };
 type Loaded = { id: string; file: StructureFile };
+type DockText = { id: string; text: string } | { id: string; error: string };
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const MAX_TAGS = 5;
+const NARROW_PX = 860;
 
 function Meta({ r }: { r: EntryRow }) {
-  const parts = [r.organisms.slice(0, 2).join(', '), r.resolution != null ? `${r.resolution} Å` : '', r.method].filter(Boolean);
+  const parts = [r.organisms.slice(0, 2).join(', '), r.resolution != null ? fmtResolution(r.resolution) : '', r.method].filter(Boolean);
   return <span className="prot-meta">{parts.join(' · ')}</span>;
 }
 
-/** Inserts a SMILES string into the 2D canvas via the app's paste event pipeline. */
-function insertSmilesInto2D(smiles: string): boolean {
-  if (typeof window === 'undefined') return false;
-  let ev: ClipboardEvent;
-  try {
-    const dt = new DataTransfer();
-    dt.setData('text/plain', smiles);
-    ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
-  } catch {
-    ev = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
-  }
-  if (!ev.clipboardData) {
-    Object.defineProperty(ev, 'clipboardData', {
-      value: {
-        getData: (t: string) => (t === 'text/plain' ? smiles : ''),
-        items: [],
-        files: [],
-      },
-    });
-  }
-  return window.dispatchEvent(ev);
-}
-
 /** Protein tab of the 3D pane: RCSB search list (left column / phone sheet) + Mol* viewer + Info card + our own controls. */
-export function ProteinPanel({ phone, active, onLoaded }: Props) {
+export function ProteinPanel({ phone, active, doc, onLoaded, onInsertSmiles, onShow2D }: Props) {
   const [text, setText] = useState('');
   const [results, setResults] = useState<Results | null>(null);
   const [searching, setSearching] = useState(false);
@@ -60,12 +49,21 @@ export function ProteinPanel({ phone, active, onLoaded }: Props) {
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(true);
-  const [infoOpen, setInfoOpen] = useState(true);
+  // Narrow = phone, or a desktop pane too slim for side column + Mol*'s own right panel (un-maximized split): both become bottom sheets over the view.
+  const [narrow, setNarrow] = useState(phone);
+  // Side column (wide) / bottom sheet (narrow): entry info and docking. In sheet layout they start closed so the structure comes first.
+  const [infoOpen, setInfoOpen] = useState(!phone);
+  const [dockOpen, setDockOpen] = useState(false);
   const [seqOpen, setSeqOpen] = useState(true);
   const [compOpen, setCompOpen] = useState(!phone);
   const [focusReq, setFocusReq] = useState<FocusReq | null>(null);
   const [drawingId, setDrawingId] = useState<string | null>(null);
-  const [drawErr, setDrawErr] = useState<string | null>(null);
+  const [drawMsg, setDrawMsg] = useState<DrawMsg | null>(null);
+  const [dockText, setDockText] = useState<DockText | null>(null);
+  const [pose, setPose] = useState<PoseAtom[] | null>(null);
+  const [dockBox, setDockBox] = useState<BoxSpec | null>(null);
+  const [hbonds, setHbonds] = useState<HBondSeg[] | null>(null);
+  const dockRes = useRef<DockResult | null>(null); // H-bonds belong to pose #1 only
   const [cartoon, setCartoon] = useState(true);
   const [surface, setSurface] = useState(false);
   const [ligand, setLigand] = useState(true);
@@ -78,9 +76,23 @@ export function ProteinPanel({ phone, active, onLoaded }: Props) {
   const abort = useRef<AbortController | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const bar = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const loadedId = useRef<string | null>(null);
 
   useEffect(() => () => abort.current?.abort(), []);
-  useEffect(() => { if (active && !phone && listOpen) input.current?.focus({ preventScroll: true }); }, [active, phone, listOpen]);
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => { if (el.clientWidth > 0) setNarrow(phone || el.clientWidth < NARROW_PX); });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [phone]);
+  const infoWhenWide = useRef(false); // a structure was just loaded into a slim pane: show the info column as soon as the pane widens (first-load maximize)
+  useEffect(() => {
+    setCompOpen(!narrow);
+    if (!narrow && infoWhenWide.current) { infoWhenWide.current = false; setInfoOpen(true); }
+  }, [narrow]);
+  useEffect(() => { if (active && !narrow && listOpen) input.current?.focus({ preventScroll: true }); }, [active, narrow, listOpen]);
 
   const run = useCallback(async (query: string, page: number) => {
     const q = query.trim();
@@ -107,23 +119,21 @@ export function ProteinPanel({ phone, active, onLoaded }: Props) {
     setLoadingId(id); setLoadErr(null);
     try {
       const file = await fetchStructure(id);
+      loadedId.current = id;
       setLoaded({ id, file });
       setLigands([]); setLigKey(null); setSite(false); setSiteRes([]);
+      setPose(null); setDockBox(null); setHbonds(null); setDockText(null); setDockOpen(false); setDrawMsg(null); setEntryRow(null);
       setListOpen(false); // the viewer gets the whole pane; the Search button brings the list back
-      setInfoOpen(true);
+      setInfoOpen(!narrow);
+      infoWhenWide.current = narrow && !phone;
       setSeqOpen(true);
-      setCompOpen(!phone);
+      setCompOpen(!narrow);
       bar.current?.scrollTo({ left: 0 });
 
-      // Fetch or look up EntryRow details for Info Card
+      // The search row already has everything the info card needs; a direct id load asks the Data API (one cached GraphQL call).
       const found = results?.rows.find((r) => r.id.toUpperCase() === id.toUpperCase());
-      if (found) {
-        setEntryRow(found);
-      } else {
-        void details([id]).then((rows) => {
-          if (rows[0]) setEntryRow(rows[0]);
-        }).catch(() => { /* keep null */ });
-      }
+      if (found) setEntryRow(found);
+      else void details([id]).then((rows) => { if (rows[0] && loadedId.current === id) setEntryRow(rows[0]); }).catch(() => { /* card stays hidden */ });
 
       onLoaded?.(id);
     } catch (e) {
@@ -141,16 +151,30 @@ export function ProteinPanel({ phone, active, onLoaded }: Props) {
 
   const onDraw2D = useCallback(async (compId: string) => {
     setDrawingId(compId);
-    setDrawErr(null);
+    setDrawMsg(null);
     try {
-      const smiles = await fetchLigandSmiles(compId);
-      insertSmilesInto2D(smiles);
+      const ok = await onInsertSmiles(await fetchLigandSmiles(compId));
+      if (!ok) throw new Error('the structure could not be read');
+      setDrawMsg({ ok: true, text: `${compId} was added to the 2D canvas.` });
+      if (!phone) onShow2D(); // the maximized protein view hides the canvas: bring it back so the molecule is seen
     } catch (e) {
-      setDrawErr(`Failed to draw ligand ${compId}: ${errMsg(e)}`);
+      setDrawMsg({ ok: false, text: `Could not draw ${compId}: ${errMsg(e)}` });
     } finally {
       setDrawingId(null);
     }
-  }, []);
+  }, [onInsertSmiles, onShow2D, phone]);
+
+  // Docking needs the mmCIF text (the viewer loads the smaller BinaryCIF), fetched once, the first time the Dock section opens.
+  const dockId = loaded?.id;
+  useEffect(() => {
+    if (!dockOpen || !dockId || dockText?.id === dockId) return;
+    let dead = false;
+    fetchStructureText(dockId).then(
+      (text) => { if (!dead) setDockText({ id: dockId, text }); },
+      (e) => { if (!dead) setDockText({ id: dockId, error: errMsg(e) }); },
+    );
+    return () => { dead = true; };
+  }, [dockOpen, dockId, dockText?.id]);
 
   const pages = results ? Math.max(1, Math.ceil(results.total / PAGE_SIZE)) : 1;
   const ligLabel = (l: SiteLigand) => (ligands.filter((x) => x.comp === l.comp).length > 1 ? `${l.comp} · chain ${l.chain} ${l.seq}` : l.comp);
@@ -158,8 +182,8 @@ export function ProteinPanel({ phone, active, onLoaded }: Props) {
 
   const showList = listOpen;
   const list = (
-    <aside className={'prot-list' + (phone ? ' sheet' : '')} aria-label="PDB search">
-      {phone && (
+    <aside className={'prot-list' + (narrow ? ' sheet' : '')} aria-label="PDB search">
+      {narrow && (
         <div className="prot-list-head">
           <span>Search the PDB</span>
           <button type="button" className="btn-icon" aria-label="Close search" onClick={() => setListOpen(false)}><X size={20} aria-hidden /></button>
@@ -191,7 +215,6 @@ export function ProteinPanel({ phone, active, onLoaded }: Props) {
                       {r.ligands.length > MAX_TAGS && <span className="prot-tag">+{r.ligands.length - MAX_TAGS}</span>}
                     </span>
                   )}
-                  <span className="prot-load">{loadingId === r.id ? 'Loading…' : 'Load'}</span>
                 </button>
               </li>
             ))}
@@ -210,36 +233,97 @@ export function ProteinPanel({ phone, active, onLoaded }: Props) {
     </aside>
   );
 
+  const coComp = ligands.find((l) => l.key === ligKey)?.comp ?? ligands[0]?.comp;
+  const dockReady = dockText && dockText.id === loaded?.id && 'text' in dockText ? dockText.text : null;
+  const side = loaded && ((infoOpen && entryRow) || dockOpen);
+
+  const sidebar = side && (
+    <div className="prot-side" aria-label="Entry information and docking">
+      {narrow && (
+        <div className="prot-side-head">
+          <span>{loaded.id}</span>
+          <button type="button" className="btn-icon" aria-label="Close panel" onClick={() => { setInfoOpen(false); setDockOpen(false); }}><X size={20} aria-hidden /></button>
+        </div>
+      )}
+      {dockOpen && (
+        <section className="prot-dock" aria-label="Docking">
+          {!dockText || dockText.id !== loaded.id ? (
+            <p className="prot-state muted"><Loader2 size={16} aria-hidden />Fetching the structure file…</p>
+          ) : 'error' in dockText ? (
+            <p className="prot-state prot-err">Could not fetch the structure for docking: {dockText.error}</p>
+          ) : (
+            <Suspense fallback={<p className="prot-state muted"><Loader2 size={16} aria-hidden />Loading docking engine…</p>}>
+              <DockPanel
+                doc={doc}
+                structure={dockReady ? { text: dockReady, format: 'cif' } : null}
+                {...(coComp ? { coCrystalLigand: coComp } : {})}
+                phone={phone}
+                onSelectPose={(p) => { setPose(p ? p.atoms : null); const r = dockRes.current; setHbonds(p && r && p === r.poses[0] ? r.hBonds.map((h) => ({ a: h.donorPos, b: h.acceptorPos })) : null); }}
+                onResult={(r) => { dockRes.current = r; }}
+                onShowEntry={setPose}
+                onBoxChange={setDockBox}
+              />
+            </Suspense>
+          )}
+        </section>
+      )}
+      {infoOpen && entryRow && (
+        <ProteinInfoCard
+          row={entryRow}
+          phone={phone}
+          onClose={() => setInfoOpen(false)}
+          onFocusLigand={onFocusLigand}
+          onDraw2D={onDraw2D}
+          onShow2D={onShow2D}
+          drawingId={drawingId}
+          drawMsg={drawMsg}
+        />
+      )}
+    </div>
+  );
+
   return (
-    <div className="prot" hidden={!active}>
+    <div ref={root} className={'prot' + (narrow ? ' sheets' : '')} hidden={!active}>
       <div ref={bar} className="prot-bar" role="toolbar" aria-label="Protein display">
-        <button type="button" className="btn" aria-pressed={phone ? undefined : listOpen} onClick={() => setListOpen((v) => !v)}><Search size={16} aria-hidden />Search</button>
-        {loaded && (
-          <>
-            <button type="button" className="btn" aria-pressed={infoOpen} onClick={() => setInfoOpen((v) => !v)} title="Toggle entry info card"><Info size={16} aria-hidden />Info</button>
-            <button type="button" className="btn" aria-pressed={seqOpen} onClick={() => setSeqOpen((v) => !v)} title="Toggle sequence panel">Sequence</button>
-            <button type="button" className="btn" aria-pressed={compOpen} onClick={() => setCompOpen((v) => !v)} title="Toggle components / structure tree">Components</button>
-          </>
-        )}
-        <button type="button" className="btn" aria-pressed={cartoon} onClick={() => setCartoon((v) => !v)}>Cartoon</button>
-        <button type="button" className="btn" aria-pressed={surface} onClick={() => setSurface((v) => !v)}>Surface</button>
-        <button type="button" className="btn" aria-pressed={ligand} onClick={() => setLigand((v) => !v)}>Ligand</button>
-        <button type="button" className="btn" aria-pressed={site} disabled={!loaded || ligands.length === 0} onClick={() => { setSite((v) => !v); bar.current?.scrollTo({ left: 0 }); }}>Binding site (5 Å)</button>
-        {ligands.length > 1 && (
-          <select className="field prot-pick" aria-label="Ligand" value={ligKey ?? ''} onChange={(e) => { setLigKey(e.target.value); setSite(true); }}>
-            {ligands.map((l) => <option key={l.key} value={l.key}>{ligLabel(l)}</option>)}
-          </select>
-        )}
-        <button type="button" className="btn" aria-pressed={labels} disabled={!site} onClick={() => setLabels((v) => !v)}>Labels</button>
-        <button type="button" className="btn" disabled={!loaded} onClick={() => { setSite(false); setResetKey((n) => n + 1); }}>Whole protein</button>
-        {loaded && (
-          <span className="prot-cur muted" data-site={siteRes.join(', ')}>
-            {loaded.id}{ligands.length === 0 ? ' · no ligand' : ''}{siteKey && siteRes.length > 0 ? ` · ${siteRes.length} residues within 5 Å` : ''}
-          </span>
+        <div className="prot-grp">
+          <button type="button" className="btn" aria-pressed={narrow ? undefined : listOpen} onClick={() => setListOpen((v) => !v)}><Search size={16} aria-hidden />Search</button>
+          {loaded && (
+            <>
+              <button type="button" className="btn" aria-pressed={infoOpen} onClick={() => setInfoOpen((v) => !v)} title="Entry information"><Info size={16} aria-hidden />Info</button>
+              <button type="button" className="btn" aria-pressed={seqOpen} onClick={() => setSeqOpen((v) => !v)} title="Sequence panel">Sequence</button>
+              <button type="button" className="btn" aria-pressed={compOpen} onClick={() => setCompOpen((v) => !v)} title="Components / structure tree">Components</button>
+            </>
+          )}
+        </div>
+        <div className="prot-grp">
+          <button type="button" className="btn" aria-pressed={cartoon} onClick={() => setCartoon((v) => !v)}>Cartoon</button>
+          <button type="button" className="btn" aria-pressed={surface} onClick={() => setSurface((v) => !v)}>Surface</button>
+          <button type="button" className="btn" aria-pressed={ligand} onClick={() => setLigand((v) => !v)}>Ligand</button>
+        </div>
+        <div className="prot-grp">
+          <button type="button" className="btn" aria-pressed={site} disabled={!loaded || ligands.length === 0} onClick={() => { setSite((v) => !v); bar.current?.scrollTo({ left: 0 }); }}>Binding site (5 Å)</button>
+          {ligands.length > 1 && (
+            <select className="field prot-pick" aria-label="Ligand" value={ligKey ?? ''} onChange={(e) => { setLigKey(e.target.value); setSite(true); }}>
+              {ligands.map((l) => <option key={l.key} value={l.key}>{ligLabel(l)}</option>)}
+            </select>
+          )}
+          <button type="button" className="btn" aria-pressed={labels} disabled={!site} onClick={() => setLabels((v) => !v)}>Labels</button>
+          <button type="button" className="btn" disabled={!loaded} onClick={() => { setSite(false); setResetKey((n) => n + 1); }}>Whole protein</button>
+        </div>
+        {loaded && ligands.length > 0 && (
+          <div className="prot-grp">
+            <button type="button" className="btn" aria-pressed={dockOpen} onClick={() => setDockOpen((v) => !v)} title="Dock your drawn molecule into this structure"><FlaskConical size={16} aria-hidden />Dock</button>
+          </div>
         )}
       </div>
+      {loaded && (
+        <div className="prot-cur" data-site={siteRes.join(', ')} aria-live="polite">
+          <b>{loaded.id}</b>{ligands.length === 0 ? ' · no ligand' : ''}{siteKey && siteRes.length > 0 ? ` · ${siteRes.length} residues within 5 Å` : ''}
+        </div>
+      )}
       <div className="prot-main">
         {showList && list}
+        {sidebar}
         <div className="prot-stage">
           {loaded ? (
             <Suspense fallback={<div className="pane3d-note"><span className="muted pane3d-wait"><Loader2 size={16} aria-hidden />Loading 3D engine…</span></div>}>
@@ -255,6 +339,9 @@ export function ProteinPanel({ phone, active, onLoaded }: Props) {
                   seqOpen={seqOpen}
                   compOpen={compOpen}
                   focusReq={focusReq}
+                  pose={dockOpen ? pose : null}
+                  box={dockOpen ? dockBox : null}
+                  hbonds={dockOpen ? hbonds : null}
                   onLigands={onLigands}
                   onSite={setSiteRes}
                 />
@@ -262,17 +349,6 @@ export function ProteinPanel({ phone, active, onLoaded }: Props) {
             </Suspense>
           ) : (
             <div className="pane3d-note"><span className="muted">{phone ? 'Tap Search to find a protein.' : 'Pick a structure from the list to view it here.'}</span></div>
-          )}
-          {loaded && infoOpen && entryRow && (
-            <ProteinInfoCard
-              row={entryRow}
-              phone={phone}
-              onClose={() => setInfoOpen(false)}
-              onFocusLigand={onFocusLigand}
-              onDraw2D={onDraw2D}
-              drawingId={drawingId}
-              drawErr={drawErr}
-            />
           )}
         </div>
       </div>

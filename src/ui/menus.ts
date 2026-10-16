@@ -52,7 +52,7 @@ export function buildMenus(c: MenuCtx): Menu[] {
   const objSel = state.selection.objects ?? [];
   const hasSel = state.selection.atoms.length + state.selection.bonds.length + objSel.length > 0;
   const hasAny = state.doc.atoms.length > 0;
-  const hasContent = hasAny || (state.doc.objects?.length ?? 0) > 0;
+  const hasContent = hasAny || (state.doc.objects?.length ?? 0) > 0 || (state.doc.strokes?.length ?? 0) > 0;
   const commitIfChanged = (doc: Doc) => { if (doc !== state.doc) dispatch({ type: 'commit', doc }); };
   const themeItem = (label: string, t: Theme): MenuItem => ({ label, checked: c.theme === t, onSelect: () => c.setTheme(t) });
   return [

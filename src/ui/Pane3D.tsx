@@ -15,6 +15,8 @@ type Props = {
   phone: boolean;
   /** Bumped by "3D Optimization" when the pane is already open: recompute now. */
   runKey: number;
+  /** "Draw in 2D" on a protein ligand: insert this SMILES into the sketch (src/ui/structure.ts insertFromText); false = unreadable. */
+  onInsertSmiles: (smiles: string) => Promise<boolean>;
 };
 
 type Tab = 'molecule' | 'protein';
@@ -41,7 +43,7 @@ function download(blob: Blob) {
 }
 
 /** 3D Viewer: desktop = right half of the canvas area; phone = full-screen sheet. */
-export function Pane3D({ doc, selected, onPick, onClose, phone, runKey }: Props) {
+export function Pane3D({ doc, selected, onPick, onClose, phone, runKey, onInsertSmiles }: Props) {
   const [tab, setTab] = useState<Tab>('molecule');
   const [seenProtein, setSeenProtein] = useState(false);
   const [mode, setMode] = useState<View3DMode>('ballStick');
@@ -58,21 +60,27 @@ export function Pane3D({ doc, selected, onPick, onClose, phone, runKey }: Props)
   const empty = doc.atoms.length === 0;
   const overrides = useMemo(() => new Map(doc.atoms.flatMap((a) => (a.color ? [[a.id, a.color] as [number, string]] : []))), [doc]);
 
+  // Desktop: the first structure of this session fills the whole width (RCSB-style); later loads keep whatever the student chose.
+  const autoMaxed = useRef(false);
   const onStructureLoaded = useCallback((_id: string) => {
-    if (!phone) setMaximized(true);
+    if (phone || autoMaxed.current) return;
+    autoMaxed.current = true;
+    setMaximized(true);
   }, [phone]);
+  const restore = useCallback(() => setMaximized(false), []);
 
+  // Esc restores the maximized pane first. Capture phase + stopPropagation: the app's own Esc handler (document, bubbling) would otherwise close the whole 3D pane.
   useEffect(() => {
+    if (!maximized || phone) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape' && maximized) {
-        e.preventDefault();
-        e.stopPropagation();
-        setMaximized(false);
-      }
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      setMaximized(false);
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [maximized]);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [maximized, phone]);
 
   useEffect(() => {
     if (empty) { setMol(null); setStatus({ kind: 'idle' }); return; }
@@ -195,7 +203,7 @@ export function Pane3D({ doc, selected, onPick, onClose, phone, runKey }: Props)
           </div>
         )}
         {tab === 'molecule' && note && <div className="pane3d-note">{note}</div>}
-        {seenProtein && <ProteinPanel phone={phone} active={tab === 'protein'} onLoaded={onStructureLoaded} />}
+        {seenProtein && <ProteinPanel phone={phone} active={tab === 'protein'} doc={doc} onLoaded={onStructureLoaded} onInsertSmiles={onInsertSmiles} onShow2D={phone ? onClose : restore} />}
       </div>
     </section>
   );
