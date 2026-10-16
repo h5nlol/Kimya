@@ -133,8 +133,8 @@ test('protein Q2: load 1HSG, info card, ligand click, Draw in 2D inserts molecul
   await drawBtn.click();
   await page.waitForTimeout(2500);
 
-  // Verify molecule was inserted: status bar now shows molecule formula or atom count
-  await expect(page.locator('.statusbar, .status')).toContainText(/atom|C36H47N5O4|MK1/i, { timeout: 20_000 });
+  // Verify molecule was inserted: status bar / bottom sheet now shows molecule formula or atom count
+  await expect(page.locator('.statusbar, .sheet-line')).toContainText(/atom|C36H47N5O4|MK1/i, { timeout: 20_000 });
   await page.screenshot({ path: shot(testInfo, '1hsg-draw-2d') });
 
   // 4. Test 5 Å binding site toggle
