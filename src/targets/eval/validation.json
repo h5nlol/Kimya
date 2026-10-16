@@ -1,0 +1,1434 @@
+{
+ "source": "ChEMBL REST /molecule (pref_name) + /mechanism (parent_molecule_chembl_id); targets filtered to human single proteins among the 798 model outputs",
+ "date": "2026-10-16",
+ "drugs": [
+  {
+   "name": "imatinib",
+   "chembl": "CHEMBL941",
+   "smiles": "Cc1ccc(NC(=O)c2ccc(CN3CCN(C)CC3)cc2)cc1Nc1nccc(-c2cccnc2)n1",
+   "targets": [
+    {
+     "id": "CHEMBL1862",
+     "name": "Tyrosine-protein kinase ABL1"
+    },
+    {
+     "id": "CHEMBL1913",
+     "name": "Platelet-derived growth factor receptor beta"
+    },
+    {
+     "id": "CHEMBL1936",
+     "name": "Mast/stem cell growth factor receptor Kit"
+    }
+   ],
+   "mechanism": [
+    "Tyrosine-protein kinase ABL inhibitor",
+    "Platelet-derived growth factor receptor beta inhibitor",
+    "Stem cell growth factor receptor inhibitor"
+   ]
+  },
+  {
+   "name": "nilotinib",
+   "chembl": "CHEMBL255863",
+   "smiles": "Cc1cn(-c2cc(NC(=O)c3ccc(C)c(Nc4nccc(-c5cccnc5)n4)c3)cc(C(F)(F)F)c2)cn1",
+   "targets": [
+    {
+     "id": "CHEMBL1862",
+     "name": "Tyrosine-protein kinase ABL1"
+    }
+   ],
+   "mechanism": [
+    "Tyrosine-protein kinase ABL inhibitor"
+   ]
+  },
+  {
+   "name": "gefitinib",
+   "chembl": "CHEMBL939",
+   "smiles": "COc1cc2ncnc(Nc3ccc(F)c(Cl)c3)c2cc1OCCCN1CCOCC1",
+   "targets": [
+    {
+     "id": "CHEMBL203",
+     "name": "Epidermal growth factor receptor"
+    }
+   ],
+   "mechanism": [
+    "Epidermal growth factor receptor erbB1 inhibitor"
+   ]
+  },
+  {
+   "name": "erlotinib",
+   "chembl": "CHEMBL553",
+   "smiles": "C#Cc1cccc(Nc2ncnc3cc(OCCOC)c(OCCOC)cc23)c1",
+   "targets": [
+    {
+     "id": "CHEMBL203",
+     "name": "Epidermal growth factor receptor"
+    }
+   ],
+   "mechanism": [
+    "Epidermal growth factor receptor erbB1 inhibitor"
+   ]
+  },
+  {
+   "name": "afatinib",
+   "chembl": "CHEMBL1173655",
+   "smiles": "CN(C)C/C=C/C(=O)Nc1cc2c(Nc3ccc(F)c(Cl)c3)ncnc2cc1O[C@H]1CCOC1",
+   "targets": [
+    {
+     "id": "CHEMBL203",
+     "name": "Epidermal growth factor receptor"
+    },
+    {
+     "id": "CHEMBL1824",
+     "name": "Receptor tyrosine-protein kinase erbB-2"
+    },
+    {
+     "id": "CHEMBL3009",
+     "name": "Receptor tyrosine-protein kinase erbB-4"
+    }
+   ],
+   "mechanism": [
+    "Epidermal growth factor receptor erbB1 inhibitor",
+    "Receptor protein-tyrosine kinase erbB-2 inhibitor",
+    "Receptor protein-tyrosine kinase erbB-4 inhibitor"
+   ]
+  },
+  {
+   "name": "osimertinib",
+   "chembl": "CHEMBL3353410",
+   "smiles": "C=CC(=O)Nc1cc(Nc2nccc(-c3cn(C)c4ccccc34)n2)c(OC)cc1N(C)CCN(C)C",
+   "targets": [
+    {
+     "id": "CHEMBL203",
+     "name": "Epidermal growth factor receptor"
+    }
+   ],
+   "mechanism": [
+    "Epidermal growth factor receptor erbB1 inhibitor"
+   ]
+  },
+  {
+   "name": "lapatinib",
+   "chembl": "CHEMBL554",
+   "smiles": "CS(=O)(=O)CCNCc1ccc(-c2ccc3ncnc(Nc4ccc(OCc5cccc(F)c5)c(Cl)c4)c3c2)o1",
+   "targets": [
+    {
+     "id": "CHEMBL1824",
+     "name": "Receptor tyrosine-protein kinase erbB-2"
+    },
+    {
+     "id": "CHEMBL203",
+     "name": "Epidermal growth factor receptor"
+    }
+   ],
+   "mechanism": [
+    "Receptor protein-tyrosine kinase erbB-2 inhibitor",
+    "Epidermal growth factor receptor erbB1 inhibitor"
+   ]
+  },
+  {
+   "name": "vemurafenib",
+   "chembl": "CHEMBL1229517",
+   "smiles": "CCCS(=O)(=O)Nc1ccc(F)c(C(=O)c2c[nH]c3ncc(-c4ccc(Cl)cc4)cc23)c1F",
+   "targets": [
+    {
+     "id": "CHEMBL5145",
+     "name": "Serine/threonine-protein kinase B-raf"
+    }
+   ],
+   "mechanism": [
+    "Serine/threonine-protein kinase B-raf inhibitor"
+   ]
+  },
+  {
+   "name": "dabrafenib",
+   "chembl": "CHEMBL2028663",
+   "smiles": "CC(C)(C)c1nc(-c2cccc(NS(=O)(=O)c3c(F)cccc3F)c2F)c(-c2ccnc(N)n2)s1",
+   "targets": [
+    {
+     "id": "CHEMBL5145",
+     "name": "Serine/threonine-protein kinase B-raf"
+    }
+   ],
+   "mechanism": [
+    "Serine/threonine-protein kinase B-raf inhibitor"
+   ]
+  },
+  {
+   "name": "ibrutinib",
+   "chembl": "CHEMBL1873475",
+   "smiles": "C=CC(=O)N1CCC[C@@H](n2nc(-c3ccc(Oc4ccccc4)cc3)c3c(N)ncnc32)C1",
+   "targets": [
+    {
+     "id": "CHEMBL5251",
+     "name": "Tyrosine-protein kinase BTK"
+    }
+   ],
+   "mechanism": [
+    "Tyrosine-protein kinase BTK inhibitor"
+   ]
+  },
+  {
+   "name": "ruxolitinib",
+   "chembl": "CHEMBL1789941",
+   "smiles": "N#CC[C@H](C1CCCC1)n1cc(-c2ncnc3[nH]ccc23)cn1",
+   "targets": [
+    {
+     "id": "CHEMBL2835",
+     "name": "Tyrosine-protein kinase JAK1"
+    },
+    {
+     "id": "CHEMBL2971",
+     "name": "Tyrosine-protein kinase JAK2"
+    },
+    {
+     "id": "CHEMBL2148",
+     "name": "Tyrosine-protein kinase JAK3"
+    },
+    {
+     "id": "CHEMBL3553",
+     "name": "Non-receptor tyrosine-protein kinase TYK2"
+    }
+   ],
+   "mechanism": [
+    "Tyrosine-protein kinase JAK1 inhibitor",
+    "Tyrosine-protein kinase JAK2 inhibitor",
+    "Tyrosine-protein kinase JAK3 inhibitor",
+    "Tyrosine-protein kinase TYK2 inhibitor"
+   ]
+  },
+  {
+   "name": "baricitinib",
+   "chembl": "CHEMBL2105759",
+   "smiles": "CCS(=O)(=O)N1CC(CC#N)(n2cc(-c3ncnc4[nH]ccc34)cn2)C1",
+   "targets": [
+    {
+     "id": "CHEMBL2835",
+     "name": "Tyrosine-protein kinase JAK1"
+    },
+    {
+     "id": "CHEMBL2971",
+     "name": "Tyrosine-protein kinase JAK2"
+    }
+   ],
+   "mechanism": [
+    "Tyrosine-protein kinase JAK1 inhibitor",
+    "Tyrosine-protein kinase JAK2 inhibitor"
+   ]
+  },
+  {
+   "name": "crizotinib",
+   "chembl": "CHEMBL601719",
+   "smiles": "C[C@@H](Oc1cc(-c2cnn(C3CCNCC3)c2)cnc1N)c1c(Cl)ccc(F)c1Cl",
+   "targets": [
+    {
+     "id": "CHEMBL3717",
+     "name": "Hepatocyte growth factor receptor"
+    },
+    {
+     "id": "CHEMBL4247",
+     "name": "ALK tyrosine kinase receptor"
+    },
+    {
+     "id": "CHEMBL5568",
+     "name": "Proto-oncogene tyrosine-protein kinase ROS"
+    }
+   ],
+   "mechanism": [
+    "Hepatocyte growth factor receptor inhibitor",
+    "ALK tyrosine kinase receptor inhibitor",
+    "Proto-oncogene tyrosine-protein kinase ROS inhibitor"
+   ]
+  },
+  {
+   "name": "celecoxib",
+   "chembl": "CHEMBL118",
+   "smiles": "Cc1ccc(-c2cc(C(F)(F)F)nn2-c2ccc(S(N)(=O)=O)cc2)cc1",
+   "targets": [
+    {
+     "id": "CHEMBL230",
+     "name": "Prostaglandin G/H synthase 2"
+    }
+   ],
+   "mechanism": [
+    "Cyclooxygenase-2 inhibitor"
+   ]
+  },
+  {
+   "name": "rofecoxib",
+   "chembl": "CHEMBL122",
+   "smiles": "CS(=O)(=O)c1ccc(C2=C(c3ccccc3)C(=O)OC2)cc1",
+   "targets": [
+    {
+     "id": "CHEMBL230",
+     "name": "Prostaglandin G/H synthase 2"
+    }
+   ],
+   "mechanism": [
+    "Cyclooxygenase-2 inhibitor"
+   ]
+  },
+  {
+   "name": "etoricoxib",
+   "chembl": "CHEMBL416146",
+   "smiles": "Cc1ccc(-c2ncc(Cl)cc2-c2ccc(S(C)(=O)=O)cc2)cn1",
+   "targets": [
+    {
+     "id": "CHEMBL230",
+     "name": "Prostaglandin G/H synthase 2"
+    }
+   ],
+   "mechanism": [
+    "Cyclooxygenase-2 inhibitor"
+   ]
+  },
+  {
+   "name": "haloperidol",
+   "chembl": "CHEMBL54",
+   "smiles": "O=C(CCCN1CCC(O)(c2ccc(Cl)cc2)CC1)c1ccc(F)cc1",
+   "targets": [
+    {
+     "id": "CHEMBL224",
+     "name": "5-hydroxytryptamine receptor 2A"
+    }
+   ],
+   "mechanism": [
+    "Serotonin 2a (5-HT2a) receptor antagonist"
+   ]
+  },
+  {
+   "name": "risperidone",
+   "chembl": "CHEMBL85",
+   "smiles": "Cc1nc2n(c(=O)c1CCN1CCC(c3noc4cc(F)ccc34)CC1)CCCC2",
+   "targets": [
+    {
+     "id": "CHEMBL224",
+     "name": "5-hydroxytryptamine receptor 2A"
+    },
+    {
+     "id": "CHEMBL225",
+     "name": "5-hydroxytryptamine receptor 2C"
+    },
+    {
+     "id": "CHEMBL217",
+     "name": "D(2) dopamine receptor"
+    }
+   ],
+   "mechanism": [
+    "Serotonin 2a (5-HT2a) receptor antagonist",
+    "Serotonin 2c (5-HT2c) receptor antagonist",
+    "Dopamine D2 receptor antagonist"
+   ]
+  },
+  {
+   "name": "aripiprazole",
+   "chembl": "CHEMBL1112",
+   "smiles": "O=C1CCc2ccc(OCCCCN3CCN(c4cccc(Cl)c4Cl)CC3)cc2N1",
+   "targets": [
+    {
+     "id": "CHEMBL217",
+     "name": "D(2) dopamine receptor"
+    },
+    {
+     "id": "CHEMBL214",
+     "name": "5-hydroxytryptamine receptor 1A"
+    },
+    {
+     "id": "CHEMBL224",
+     "name": "5-hydroxytryptamine receptor 2A"
+    }
+   ],
+   "mechanism": [
+    "Dopamine D2 receptor partial agonist",
+    "Serotonin 1a (5-HT1a) receptor partial agonist",
+    "Serotonin 2a (5-HT2a) receptor antagonist"
+   ]
+  },
+  {
+   "name": "sulpiride",
+   "chembl": "CHEMBL26",
+   "smiles": "CCN1CCCC1CNC(=O)c1cc(S(N)(=O)=O)ccc1OC",
+   "targets": [
+    {
+     "id": "CHEMBL217",
+     "name": "D(2) dopamine receptor"
+    }
+   ],
+   "mechanism": [
+    "Dopamine D2 receptor antagonist"
+   ]
+  },
+  {
+   "name": "metoclopramide",
+   "chembl": "CHEMBL86",
+   "smiles": "CCN(CC)CCNC(=O)c1cc(Cl)c(N)cc1OC",
+   "targets": [
+    {
+     "id": "CHEMBL217",
+     "name": "D(2) dopamine receptor"
+    },
+    {
+     "id": "CHEMBL1899",
+     "name": "5-hydroxytryptamine receptor 3A"
+    },
+    {
+     "id": "CHEMBL1875",
+     "name": "5-hydroxytryptamine receptor 4"
+    }
+   ],
+   "mechanism": [
+    "Dopamine D2 receptor antagonist",
+    "Serotonin 3a (5-HT3a) receptor antagonist",
+    "Serotonin 4 (5-HT4) receptor agonist"
+   ]
+  },
+  {
+   "name": "domperidone",
+   "chembl": "CHEMBL219916",
+   "smiles": "O=c1[nH]c2ccccc2n1CCCN1CCC(n2c(=O)[nH]c3cc(Cl)ccc32)CC1",
+   "targets": [
+    {
+     "id": "CHEMBL217",
+     "name": "D(2) dopamine receptor"
+    }
+   ],
+   "mechanism": [
+    "Dopamine D2 receptor antagonist"
+   ]
+  },
+  {
+   "name": "sildenafil",
+   "chembl": "CHEMBL192",
+   "smiles": "CCCc1nn(C)c2c(=O)[nH]c(-c3cc(S(=O)(=O)N4CCN(C)CC4)ccc3OCC)nc12",
+   "targets": [
+    {
+     "id": "CHEMBL1827",
+     "name": "cGMP-specific 3',5'-cyclic phosphodiesterase"
+    }
+   ],
+   "mechanism": [
+    "Phosphodiesterase 5A inhibitor"
+   ]
+  },
+  {
+   "name": "tadalafil",
+   "chembl": "CHEMBL779",
+   "smiles": "CN1CC(=O)N2[C@H](c3ccc4c(c3)OCO4)c3[nH]c4ccccc4c3C[C@@H]2C1=O",
+   "targets": [
+    {
+     "id": "CHEMBL1827",
+     "name": "cGMP-specific 3',5'-cyclic phosphodiesterase"
+    }
+   ],
+   "mechanism": [
+    "Phosphodiesterase 5A inhibitor"
+   ]
+  },
+  {
+   "name": "vardenafil",
+   "chembl": "CHEMBL1520",
+   "smiles": "CCCc1nc(C)c2c(=O)nc(-c3cc(S(=O)(=O)N4CCN(CC)CC4)ccc3OCC)[nH]n12",
+   "targets": [
+    {
+     "id": "CHEMBL1827",
+     "name": "cGMP-specific 3',5'-cyclic phosphodiesterase"
+    }
+   ],
+   "mechanism": [
+    "Phosphodiesterase 5A inhibitor"
+   ]
+  },
+  {
+   "name": "propranolol",
+   "chembl": "CHEMBL27",
+   "smiles": "CC(C)NCC(O)COc1cccc2ccccc12",
+   "targets": [
+    {
+     "id": "CHEMBL213",
+     "name": "Beta-1 adrenergic receptor"
+    },
+    {
+     "id": "CHEMBL210",
+     "name": "Beta-2 adrenergic receptor"
+    }
+   ],
+   "mechanism": [
+    "Beta-1 adrenergic receptor antagonist",
+    "Beta-2 adrenergic receptor antagonist"
+   ]
+  },
+  {
+   "name": "atenolol",
+   "chembl": "CHEMBL24",
+   "smiles": "CC(C)NCC(O)COc1ccc(CC(N)=O)cc1",
+   "targets": [
+    {
+     "id": "CHEMBL213",
+     "name": "Beta-1 adrenergic receptor"
+    }
+   ],
+   "mechanism": [
+    "Beta-1 adrenergic receptor antagonist"
+   ]
+  },
+  {
+   "name": "metoprolol",
+   "chembl": "CHEMBL13",
+   "smiles": "COCCc1ccc(OCC(O)CNC(C)C)cc1",
+   "targets": [
+    {
+     "id": "CHEMBL213",
+     "name": "Beta-1 adrenergic receptor"
+    }
+   ],
+   "mechanism": [
+    "Beta-1 adrenergic receptor antagonist"
+   ]
+  },
+  {
+   "name": "formoterol",
+   "chembl": "CHEMBL1256786",
+   "smiles": "COc1ccc(CC(C)NCC(O)c2ccc(O)c(NC=O)c2)cc1",
+   "targets": [
+    {
+     "id": "CHEMBL210",
+     "name": "Beta-2 adrenergic receptor"
+    }
+   ],
+   "mechanism": [
+    "Beta-2 adrenergic receptor agonist"
+   ]
+  },
+  {
+   "name": "tamoxifen",
+   "chembl": "CHEMBL83",
+   "smiles": "CC/C(=C(\\c1ccccc1)c1ccc(OCCN(C)C)cc1)c1ccccc1",
+   "targets": [
+    {
+     "id": "CHEMBL206",
+     "name": "Estrogen receptor"
+    }
+   ],
+   "mechanism": [
+    "Estrogen receptor alpha modulator"
+   ]
+  },
+  {
+   "name": "raloxifene",
+   "chembl": "CHEMBL81",
+   "smiles": "O=C(c1ccc(OCCN2CCCCC2)cc1)c1c(-c2ccc(O)cc2)sc2cc(O)ccc12",
+   "targets": [
+    {
+     "id": "CHEMBL242",
+     "name": "Estrogen receptor beta"
+    },
+    {
+     "id": "CHEMBL206",
+     "name": "Estrogen receptor"
+    }
+   ],
+   "mechanism": [
+    "Estrogen receptor beta modulator",
+    "Estrogen receptor modulator"
+   ]
+  },
+  {
+   "name": "bicalutamide",
+   "chembl": "CHEMBL409",
+   "smiles": "CC(O)(CS(=O)(=O)c1ccc(F)cc1)C(=O)Nc1ccc(C#N)c(C(F)(F)F)c1",
+   "targets": [
+    {
+     "id": "CHEMBL1871",
+     "name": "Androgen receptor"
+    }
+   ],
+   "mechanism": [
+    "Androgen Receptor antagonist"
+   ]
+  },
+  {
+   "name": "enzalutamide",
+   "chembl": "CHEMBL1082407",
+   "smiles": "CNC(=O)c1ccc(N2C(=S)N(c3ccc(C#N)c(C(F)(F)F)c3)C(=O)C2(C)C)cc1F",
+   "targets": [
+    {
+     "id": "CHEMBL1871",
+     "name": "Androgen receptor"
+    }
+   ],
+   "mechanism": [
+    "Androgen Receptor antagonist"
+   ]
+  },
+  {
+   "name": "dexamethasone",
+   "chembl": "CHEMBL384467",
+   "smiles": "C[C@@H]1C[C@H]2[C@@H]3CCC4=CC(=O)C=C[C@]4(C)[C@@]3(F)[C@@H](O)C[C@]2(C)[C@@]1(O)C(=O)CO",
+   "targets": [
+    {
+     "id": "CHEMBL2034",
+     "name": "Glucocorticoid receptor"
+    }
+   ],
+   "mechanism": [
+    "Glucocorticoid receptor agonist"
+   ]
+  },
+  {
+   "name": "spironolactone",
+   "chembl": "CHEMBL1393",
+   "smiles": "CC(=O)S[C@@H]1CC2=CC(=O)CC[C@]2(C)[C@H]2CC[C@@]3(C)[C@@H](CC[C@@]34CCC(=O)O4)[C@H]12",
+   "targets": [
+    {
+     "id": "CHEMBL1994",
+     "name": "Mineralocorticoid receptor"
+    }
+   ],
+   "mechanism": [
+    "Mineralocorticoid receptor antagonist"
+   ]
+  },
+  {
+   "name": "anastrozole",
+   "chembl": "CHEMBL1399",
+   "smiles": "CC(C)(C#N)c1cc(Cn2cncn2)cc(C(C)(C)C#N)c1",
+   "targets": [
+    {
+     "id": "CHEMBL1978",
+     "name": "Aromatase"
+    }
+   ],
+   "mechanism": [
+    "Cytochrome P450 19A1 inhibitor"
+   ]
+  },
+  {
+   "name": "letrozole",
+   "chembl": "CHEMBL1444",
+   "smiles": "N#Cc1ccc(C(c2ccc(C#N)cc2)n2cncn2)cc1",
+   "targets": [
+    {
+     "id": "CHEMBL1978",
+     "name": "Aromatase"
+    }
+   ],
+   "mechanism": [
+    "Cytochrome P450 19A1 inhibitor"
+   ]
+  },
+  {
+   "name": "exemestane",
+   "chembl": "CHEMBL1200374",
+   "smiles": "C=C1C[C@@H]2[C@H](CC[C@]3(C)C(=O)CC[C@@H]23)[C@@]2(C)C=CC(=O)C=C12",
+   "targets": [
+    {
+     "id": "CHEMBL1978",
+     "name": "Aromatase"
+    }
+   ],
+   "mechanism": [
+    "Cytochrome P450 19A1 inhibitor"
+   ]
+  },
+  {
+   "name": "fluoxetine",
+   "chembl": "CHEMBL41",
+   "smiles": "CNCCC(Oc1ccc(C(F)(F)F)cc1)c1ccccc1",
+   "targets": [
+    {
+     "id": "CHEMBL228",
+     "name": "Sodium-dependent serotonin transporter"
+    }
+   ],
+   "mechanism": [
+    "Serotonin transporter inhibitor"
+   ]
+  },
+  {
+   "name": "sertraline",
+   "chembl": "CHEMBL809",
+   "smiles": "CN[C@H]1CC[C@@H](c2ccc(Cl)c(Cl)c2)c2ccccc21",
+   "targets": [
+    {
+     "id": "CHEMBL228",
+     "name": "Sodium-dependent serotonin transporter"
+    }
+   ],
+   "mechanism": [
+    "Serotonin transporter inhibitor"
+   ]
+  },
+  {
+   "name": "citalopram",
+   "chembl": "CHEMBL549",
+   "smiles": "CN(C)CCCC1(c2ccc(F)cc2)OCc2cc(C#N)ccc21",
+   "targets": [
+    {
+     "id": "CHEMBL228",
+     "name": "Sodium-dependent serotonin transporter"
+    }
+   ],
+   "mechanism": [
+    "Serotonin transporter inhibitor"
+   ]
+  },
+  {
+   "name": "paroxetine",
+   "chembl": "CHEMBL490",
+   "smiles": "Fc1ccc([C@@H]2CCNC[C@H]2COc2ccc3c(c2)OCO3)cc1",
+   "targets": [
+    {
+     "id": "CHEMBL228",
+     "name": "Sodium-dependent serotonin transporter"
+    }
+   ],
+   "mechanism": [
+    "Serotonin transporter inhibitor"
+   ]
+  },
+  {
+   "name": "methylphenidate",
+   "chembl": "CHEMBL796",
+   "smiles": "COC(=O)C(c1ccccc1)C1CCCCN1",
+   "targets": [
+    {
+     "id": "CHEMBL238",
+     "name": "Sodium-dependent dopamine transporter"
+    },
+    {
+     "id": "CHEMBL222",
+     "name": "Sodium-dependent noradrenaline transporter"
+    }
+   ],
+   "mechanism": [
+    "Dopamine transporter inhibitor",
+    "Norepinephrine transporter inhibitor"
+   ]
+  },
+  {
+   "name": "atomoxetine",
+   "chembl": "CHEMBL641",
+   "smiles": "CNCC[C@@H](Oc1ccccc1C)c1ccccc1",
+   "targets": [
+    {
+     "id": "CHEMBL222",
+     "name": "Sodium-dependent noradrenaline transporter"
+    }
+   ],
+   "mechanism": [
+    "Norepinephrine transporter inhibitor"
+   ]
+  },
+  {
+   "name": "reboxetine",
+   "chembl": "CHEMBL14370",
+   "smiles": "CCOc1ccccc1OC(c1ccccc1)C1CNCCO1",
+   "targets": [
+    {
+     "id": "CHEMBL222",
+     "name": "Sodium-dependent noradrenaline transporter"
+    }
+   ],
+   "mechanism": [
+    "Norepinephrine transporter inhibitor"
+   ]
+  },
+  {
+   "name": "donepezil",
+   "chembl": "CHEMBL502",
+   "smiles": "COc1cc2c(cc1OC)C(=O)C(CC1CCN(Cc3ccccc3)CC1)C2",
+   "targets": [
+    {
+     "id": "CHEMBL220",
+     "name": "Acetylcholinesterase"
+    }
+   ],
+   "mechanism": [
+    "Acetylcholinesterase inhibitor"
+   ]
+  },
+  {
+   "name": "galantamine",
+   "chembl": "CHEMBL659",
+   "smiles": "COc1ccc2c3c1O[C@H]1C[C@@H](O)C=C[C@@]31CCN(C)C2",
+   "targets": [
+    {
+     "id": "CHEMBL220",
+     "name": "Acetylcholinesterase"
+    }
+   ],
+   "mechanism": [
+    "Acetylcholinesterase inhibitor"
+   ]
+  },
+  {
+   "name": "selegiline",
+   "chembl": "CHEMBL972",
+   "smiles": "C#CCN(C)[C@H](C)Cc1ccccc1",
+   "targets": [
+    {
+     "id": "CHEMBL2039",
+     "name": "Amine oxidase [flavin-containing] B"
+    }
+   ],
+   "mechanism": [
+    "Monoamine oxidase B inhibitor"
+   ]
+  },
+  {
+   "name": "moclobemide",
+   "chembl": "CHEMBL86304",
+   "smiles": "O=C(NCCN1CCOCC1)c1ccc(Cl)cc1",
+   "targets": [
+    {
+     "id": "CHEMBL1951",
+     "name": "Amine oxidase [flavin-containing] A"
+    }
+   ],
+   "mechanism": [
+    "Monoamine oxidase A inhibitor"
+   ]
+  },
+  {
+   "name": "captopril",
+   "chembl": "CHEMBL1560",
+   "smiles": "C[C@H](CS)C(=O)N1CCC[C@H]1C(=O)O",
+   "targets": [
+    {
+     "id": "CHEMBL1808",
+     "name": "Angiotensin-converting enzyme"
+    }
+   ],
+   "mechanism": [
+    "Angiotensin-converting enzyme inhibitor"
+   ]
+  },
+  {
+   "name": "losartan",
+   "chembl": "CHEMBL191",
+   "smiles": "CCCCc1nc(Cl)c(CO)n1Cc1ccc(-c2ccccc2-c2nnn[nH]2)cc1",
+   "targets": [
+    {
+     "id": "CHEMBL227",
+     "name": "Type-1 angiotensin II receptor"
+    }
+   ],
+   "mechanism": [
+    "Type-1 angiotensin II receptor antagonist"
+   ]
+  },
+  {
+   "name": "candesartan",
+   "chembl": "CHEMBL1016",
+   "smiles": "CCOc1nc2cccc(C(=O)O)c2n1Cc1ccc(-c2ccccc2-c2nnn[nH]2)cc1",
+   "targets": [
+    {
+     "id": "CHEMBL227",
+     "name": "Type-1 angiotensin II receptor"
+    }
+   ],
+   "mechanism": [
+    "Type-1 angiotensin II receptor antagonist"
+   ]
+  },
+  {
+   "name": "cetirizine",
+   "chembl": "CHEMBL1000",
+   "smiles": "O=C(O)COCCN1CCN(C(c2ccccc2)c2ccc(Cl)cc2)CC1",
+   "targets": [
+    {
+     "id": "CHEMBL231",
+     "name": "Histamine H1 receptor"
+    }
+   ],
+   "mechanism": [
+    "Histamine H1 receptor antagonist"
+   ]
+  },
+  {
+   "name": "loratadine",
+   "chembl": "CHEMBL998",
+   "smiles": "CCOC(=O)N1CCC(=C2c3ccc(Cl)cc3CCc3cccnc32)CC1",
+   "targets": [
+    {
+     "id": "CHEMBL231",
+     "name": "Histamine H1 receptor"
+    }
+   ],
+   "mechanism": [
+    "Histamine H1 receptor antagonist"
+   ]
+  },
+  {
+   "name": "famotidine",
+   "chembl": "CHEMBL902",
+   "smiles": "NC(N)=Nc1nc(CSCC/C(N)=N/S(N)(=O)=O)cs1",
+   "targets": [
+    {
+     "id": "CHEMBL1941",
+     "name": "Histamine H2 receptor"
+    }
+   ],
+   "mechanism": [
+    "Histamine H2 receptor antagonist"
+   ]
+  },
+  {
+   "name": "ranitidine",
+   "chembl": "CHEMBL1790041",
+   "smiles": "CNC(=C[N+](=O)[O-])NCCSCc1ccc(CN(C)C)o1",
+   "targets": [
+    {
+     "id": "CHEMBL1941",
+     "name": "Histamine H2 receptor"
+    }
+   ],
+   "mechanism": [
+    "Histamine H2 receptor antagonist"
+   ]
+  },
+  {
+   "name": "sitagliptin",
+   "chembl": "CHEMBL1422",
+   "smiles": "N[C@@H](CC(=O)N1CCn2c(nnc2C(F)(F)F)C1)Cc1cc(F)c(F)cc1F",
+   "targets": [
+    {
+     "id": "CHEMBL284",
+     "name": "Dipeptidyl peptidase 4"
+    }
+   ],
+   "mechanism": [
+    "Dipeptidyl peptidase IV inhibitor"
+   ]
+  },
+  {
+   "name": "morphine",
+   "chembl": "CHEMBL70",
+   "smiles": "CN1CC[C@]23c4c5ccc(O)c4O[C@H]2[C@@H](O)C=C[C@H]3[C@H]1C5",
+   "targets": [
+    {
+     "id": "CHEMBL233",
+     "name": "Mu-type opioid receptor"
+    }
+   ],
+   "mechanism": [
+    "Mu opioid receptor agonist"
+   ]
+  },
+  {
+   "name": "fentanyl",
+   "chembl": "CHEMBL596",
+   "smiles": "CCC(=O)N(c1ccccc1)C1CCN(CCc2ccccc2)CC1",
+   "targets": [
+    {
+     "id": "CHEMBL233",
+     "name": "Mu-type opioid receptor"
+    }
+   ],
+   "mechanism": [
+    "Mu opioid receptor agonist"
+   ]
+  },
+  {
+   "name": "buprenorphine",
+   "chembl": "CHEMBL511142",
+   "smiles": "CO[C@@]12CC[C@@]3(C[C@@H]1[C@](C)(O)C(C)(C)C)[C@H]1Cc4ccc(O)c5c4[C@@]3(CCN1CC1CC1)[C@H]2O5",
+   "targets": [
+    {
+     "id": "CHEMBL233",
+     "name": "Mu-type opioid receptor"
+    },
+    {
+     "id": "CHEMBL237",
+     "name": "Kappa-type opioid receptor"
+    }
+   ],
+   "mechanism": [
+    "Mu opioid receptor agonist",
+    "Kappa opioid receptor agonist"
+   ]
+  },
+  {
+   "name": "rimonabant",
+   "chembl": "CHEMBL111",
+   "smiles": "Cc1c(C(=O)NN2CCCCC2)nn(-c2ccc(Cl)cc2Cl)c1-c1ccc(Cl)cc1",
+   "targets": [
+    {
+     "id": "CHEMBL218",
+     "name": "Cannabinoid receptor 1"
+    }
+   ],
+   "mechanism": [
+    "Cannabinoid CB1 receptor antagonist"
+   ]
+  },
+  {
+   "name": "ondansetron",
+   "chembl": "CHEMBL46",
+   "smiles": "Cc1nccn1CC1CCc2c(c3ccccc3n2C)C1=O",
+   "targets": [
+    {
+     "id": "CHEMBL1899",
+     "name": "5-hydroxytryptamine receptor 3A"
+    }
+   ],
+   "mechanism": [
+    "Serotonin 3a (5-HT3a) receptor antagonist"
+   ]
+  },
+  {
+   "name": "sumatriptan",
+   "chembl": "CHEMBL128",
+   "smiles": "CNS(=O)(=O)Cc1ccc2[nH]cc(CCN(C)C)c2c1",
+   "targets": [
+    {
+     "id": "CHEMBL1898",
+     "name": "5-hydroxytryptamine receptor 1B"
+    },
+    {
+     "id": "CHEMBL1983",
+     "name": "5-hydroxytryptamine receptor 1D"
+    }
+   ],
+   "mechanism": [
+    "Serotonin 1b (5-HT1b) receptor agonist",
+    "Serotonin 1d (5-HT1d) receptor agonist"
+   ]
+  },
+  {
+   "name": "buspirone",
+   "chembl": "CHEMBL49",
+   "smiles": "O=C1CC2(CCCC2)CC(=O)N1CCCCN1CCN(c2ncccn2)CC1",
+   "targets": [
+    {
+     "id": "CHEMBL214",
+     "name": "5-hydroxytryptamine receptor 1A"
+    }
+   ],
+   "mechanism": [
+    "Serotonin 1a (5-HT1a) receptor partial agonist"
+   ]
+  },
+  {
+   "name": "tiotropium",
+   "chembl": "CHEMBL1900528",
+   "smiles": "C[N+]1(C)[C@@H]2C[C@@H](OC(=O)C(O)(c3cccs3)c3cccs3)C[C@H]1[C@@H]1O[C@@H]12",
+   "targets": [
+    {
+     "id": "CHEMBL245",
+     "name": "Muscarinic acetylcholine receptor M3"
+    }
+   ],
+   "mechanism": [
+    "Muscarinic acetylcholine receptor M3 antagonist"
+   ]
+  },
+  {
+   "name": "ipratropium",
+   "chembl": "CHEMBL1621597",
+   "smiles": "CC(C)[N+]1(C)[C@@H]2CC[C@H]1C[C@@H](OC(=O)C(CO)c1ccccc1)C2",
+   "targets": [
+    {
+     "id": "CHEMBL245",
+     "name": "Muscarinic acetylcholine receptor M3"
+    }
+   ],
+   "mechanism": [
+    "Muscarinic acetylcholine receptor M3 antagonist"
+   ]
+  },
+  {
+   "name": "acetazolamide",
+   "chembl": "CHEMBL20",
+   "smiles": "CC(=O)Nc1nnc(S(N)(=O)=O)s1",
+   "targets": [
+    {
+     "id": "CHEMBL261",
+     "name": "Carbonic anhydrase 1"
+    },
+    {
+     "id": "CHEMBL205",
+     "name": "Carbonic anhydrase 2"
+    },
+    {
+     "id": "CHEMBL3242",
+     "name": "Carbonic anhydrase 12"
+    },
+    {
+     "id": "CHEMBL3729",
+     "name": "Carbonic anhydrase 4"
+    }
+   ],
+   "mechanism": [
+    "Carbonic anhydrase I inhibitor",
+    "Carbonic anhydrase II inhibitor",
+    "Carbonic anhydrase XII inhibitor",
+    "Carbonic anhydrase IV inhibitor"
+   ]
+  },
+  {
+   "name": "dorzolamide",
+   "chembl": "CHEMBL218490",
+   "smiles": "CCN[C@H]1C[C@H](C)S(=O)(=O)c2sc(S(N)(=O)=O)cc21",
+   "targets": [
+    {
+     "id": "CHEMBL205",
+     "name": "Carbonic anhydrase 2"
+    }
+   ],
+   "mechanism": [
+    "Carbonic anhydrase II inhibitor"
+   ]
+  },
+  {
+   "name": "allopurinol",
+   "chembl": "CHEMBL1467",
+   "smiles": "Oc1ncnc2[nH]ncc12",
+   "targets": [
+    {
+     "id": "CHEMBL1929",
+     "name": "Xanthine dehydrogenase/oxidase"
+    }
+   ],
+   "mechanism": [
+    "Xanthine dehydrogenase inhibitor"
+   ]
+  },
+  {
+   "name": "febuxostat",
+   "chembl": "CHEMBL1164729",
+   "smiles": "Cc1nc(-c2ccc(OCC(C)C)c(C#N)c2)sc1C(=O)O",
+   "targets": [
+    {
+     "id": "CHEMBL1929",
+     "name": "Xanthine dehydrogenase/oxidase"
+    }
+   ],
+   "mechanism": [
+    "Xanthine dehydrogenase inhibitor"
+   ]
+  },
+  {
+   "name": "methotrexate",
+   "chembl": "CHEMBL34259",
+   "smiles": "CN(Cc1cnc2nc(N)nc(N)c2n1)c1ccc(C(=O)N[C@@H](CCC(=O)O)C(=O)O)cc1",
+   "targets": [
+    {
+     "id": "CHEMBL202",
+     "name": "Dihydrofolate reductase"
+    }
+   ],
+   "mechanism": [
+    "Dihydrofolate reductase inhibitor"
+   ]
+  },
+  {
+   "name": "ticagrelor",
+   "chembl": "CHEMBL398435",
+   "smiles": "CCCSc1nc(N[C@@H]2C[C@H]2c2ccc(F)c(F)c2)c2nnn([C@@H]3C[C@H](OCCO)[C@@H](O)[C@H]3O)c2n1",
+   "targets": [
+    {
+     "id": "CHEMBL2001",
+     "name": "P2Y purinoceptor 12"
+    }
+   ],
+   "mechanism": [
+    "Purinergic receptor P2Y12 negative allosteric modulator"
+   ]
+  },
+  {
+   "name": "rivaroxaban",
+   "chembl": "CHEMBL198362",
+   "smiles": "O=C(NC[C@H]1CN(c2ccc(N3CCOCC3=O)cc2)C(=O)O1)c1ccc(Cl)s1",
+   "targets": [
+    {
+     "id": "CHEMBL244",
+     "name": "Coagulation factor X"
+    }
+   ],
+   "mechanism": [
+    "Coagulation factor X inhibitor"
+   ]
+  },
+  {
+   "name": "apixaban",
+   "chembl": "CHEMBL231779",
+   "smiles": "COc1ccc(-n2nc(C(N)=O)c3c2C(=O)N(c2ccc(N4CCCCC4=O)cc2)CC3)cc1",
+   "targets": [
+    {
+     "id": "CHEMBL244",
+     "name": "Coagulation factor X"
+    }
+   ],
+   "mechanism": [
+    "Coagulation factor X inhibitor"
+   ]
+  },
+  {
+   "name": "dabigatran",
+   "chembl": "CHEMBL48361",
+   "smiles": "Cn1c(CNc2ccc(C(=N)N)cc2)nc2cc(C(=O)N(CCC(=O)O)c3ccccn3)ccc21",
+   "targets": [
+    {
+     "id": "CHEMBL204",
+     "name": "Prothrombin"
+    }
+   ],
+   "mechanism": [
+    "Thrombin inhibitor"
+   ]
+  },
+  {
+   "name": "rosiglitazone",
+   "chembl": "CHEMBL121",
+   "smiles": "CN(CCOc1ccc(CC2SC(=O)NC2=O)cc1)c1ccccn1",
+   "targets": [
+    {
+     "id": "CHEMBL235",
+     "name": "Peroxisome proliferator-activated receptor gamma"
+    }
+   ],
+   "mechanism": [
+    "Peroxisome proliferator-activated receptor gamma agonist"
+   ]
+  },
+  {
+   "name": "pioglitazone",
+   "chembl": "CHEMBL595",
+   "smiles": "CCc1ccc(CCOc2ccc(CC3SC(=O)NC3=O)cc2)nc1",
+   "targets": [
+    {
+     "id": "CHEMBL235",
+     "name": "Peroxisome proliferator-activated receptor gamma"
+    }
+   ],
+   "mechanism": [
+    "Peroxisome proliferator-activated receptor gamma agonist"
+   ]
+  },
+  {
+   "name": "fenofibrate",
+   "chembl": "CHEMBL672",
+   "smiles": "CC(C)OC(=O)C(C)(C)Oc1ccc(C(=O)c2ccc(Cl)cc2)cc1",
+   "targets": [
+    {
+     "id": "CHEMBL239",
+     "name": "Peroxisome proliferator-activated receptor alpha"
+    }
+   ],
+   "mechanism": [
+    "Peroxisome proliferator-activated receptor alpha agonist"
+   ]
+  },
+  {
+   "name": "dapagliflozin",
+   "chembl": "CHEMBL429910",
+   "smiles": "CCOc1ccc(Cc2cc([C@@H]3O[C@H](CO)[C@@H](O)[C@H](O)[C@H]3O)ccc2Cl)cc1",
+   "targets": [
+    {
+     "id": "CHEMBL3884",
+     "name": "Sodium/glucose cotransporter 2"
+    }
+   ],
+   "mechanism": [
+    "Sodium/glucose cotransporter 2 inhibitor"
+   ]
+  },
+  {
+   "name": "empagliflozin",
+   "chembl": "CHEMBL2107830",
+   "smiles": "OC[C@H]1O[C@@H](c2ccc(Cl)c(Cc3ccc(O[C@H]4CCOC4)cc3)c2)[C@H](O)[C@@H](O)[C@@H]1O",
+   "targets": [
+    {
+     "id": "CHEMBL3884",
+     "name": "Sodium/glucose cotransporter 2"
+    }
+   ],
+   "mechanism": [
+    "Sodium/glucose cotransporter 2 inhibitor"
+   ]
+  },
+  {
+   "name": "maraviroc",
+   "chembl": "CHEMBL256907",
+   "smiles": "Cc1nnc(C(C)C)n1[C@H]1C[C@H]2CC[C@@H](C1)N2CC[C@H](NC(=O)C1CCC(F)(F)CC1)c1ccccc1",
+   "targets": [
+    {
+     "id": "CHEMBL274",
+     "name": "C-C chemokine receptor type 5"
+    }
+   ],
+   "mechanism": [
+    "C-C chemokine receptor type 5 antagonist"
+   ]
+  },
+  {
+   "name": "plerixafor",
+   "chembl": "CHEMBL18442",
+   "smiles": "c1cc(CN2CCCNCCNCCCNCC2)ccc1CN1CCCNCCNCCCNCC1",
+   "targets": [
+    {
+     "id": "CHEMBL2107",
+     "name": "C-X-C chemokine receptor type 4"
+    }
+   ],
+   "mechanism": [
+    "C-X-C chemokine receptor type 4 partial agonist"
+   ]
+  },
+  {
+   "name": "aprepitant",
+   "chembl": "CHEMBL1471",
+   "smiles": "C[C@@H](O[C@H]1OCCN(Cc2n[nH]c(=O)[nH]2)[C@H]1c1ccc(F)cc1)c1cc(C(F)(F)F)cc(C(F)(F)F)c1",
+   "targets": [
+    {
+     "id": "CHEMBL249",
+     "name": "Substance-P receptor"
+    }
+   ],
+   "mechanism": [
+    "Neurokinin 1 receptor antagonist"
+   ]
+  },
+  {
+   "name": "sunitinib",
+   "chembl": "CHEMBL535",
+   "smiles": "CCN(CC)CCNC(=O)c1c(C)[nH]c(/C=C2\\C(=O)Nc3ccc(F)cc32)c1C",
+   "targets": [
+    {
+     "id": "CHEMBL1844",
+     "name": "Macrophage colony-stimulating factor 1 receptor"
+    },
+    {
+     "id": "CHEMBL1936",
+     "name": "Mast/stem cell growth factor receptor Kit"
+    },
+    {
+     "id": "CHEMBL1974",
+     "name": "Receptor-type tyrosine-protein kinase FLT3"
+    },
+    {
+     "id": "CHEMBL2041",
+     "name": "Proto-oncogene tyrosine-protein kinase receptor Ret"
+    },
+    {
+     "id": "CHEMBL279",
+     "name": "Vascular endothelial growth factor receptor 2"
+    },
+    {
+     "id": "CHEMBL1913",
+     "name": "Platelet-derived growth factor receptor beta"
+    },
+    {
+     "id": "CHEMBL2007",
+     "name": "Platelet-derived growth factor receptor alpha"
+    },
+    {
+     "id": "CHEMBL1868",
+     "name": "Vascular endothelial growth factor receptor 1"
+    },
+    {
+     "id": "CHEMBL1955",
+     "name": "Vascular endothelial growth factor receptor 3"
+    }
+   ],
+   "mechanism": [
+    "Macrophage colony stimulating factor receptor inhibitor",
+    "Stem cell growth factor receptor inhibitor",
+    "Tyrosine-protein kinase receptor FLT3 inhibitor",
+    "Tyrosine-protein kinase receptor RET inhibitor",
+    "Vascular endothelial growth factor receptor 2 inhibitor",
+    "Platelet-derived growth factor receptor beta inhibitor",
+    "Platelet-derived growth factor receptor alpha inhibitor",
+    "Vascular endothelial growth factor receptor 1 inhibitor",
+    "Vascular endothelial growth factor receptor 3 inhibitor"
+   ]
+  },
+  {
+   "name": "sorafenib",
+   "chembl": "CHEMBL1336",
+   "smiles": "CNC(=O)c1cc(Oc2ccc(NC(=O)Nc3ccc(Cl)c(C(F)(F)F)c3)cc2)ccn1",
+   "targets": [
+    {
+     "id": "CHEMBL1906",
+     "name": "RAF proto-oncogene serine/threonine-protein kinase"
+    },
+    {
+     "id": "CHEMBL1913",
+     "name": "Platelet-derived growth factor receptor beta"
+    },
+    {
+     "id": "CHEMBL1936",
+     "name": "Mast/stem cell growth factor receptor Kit"
+    },
+    {
+     "id": "CHEMBL1974",
+     "name": "Receptor-type tyrosine-protein kinase FLT3"
+    },
+    {
+     "id": "CHEMBL5145",
+     "name": "Serine/threonine-protein kinase B-raf"
+    },
+    {
+     "id": "CHEMBL2041",
+     "name": "Proto-oncogene tyrosine-protein kinase receptor Ret"
+    }
+   ],
+   "mechanism": [
+    "Serine/threonine-protein kinase RAF inhibitor",
+    "Platelet-derived growth factor receptor beta inhibitor",
+    "Stem cell growth factor receptor inhibitor",
+    "Tyrosine-protein kinase receptor FLT3 inhibitor",
+    "Serine/threonine-protein kinase B-raf inhibitor",
+    "Tyrosine-protein kinase receptor RET inhibitor"
+   ]
+  },
+  {
+   "name": "mifepristone",
+   "chembl": "CHEMBL1276308",
+   "smiles": "CC#C[C@]1(O)CC[C@H]2[C@@H]3CCC4=CC(=O)CCC4=C3[C@@H](c3ccc(N(C)C)cc3)C[C@@]21C",
+   "targets": [
+    {
+     "id": "CHEMBL2034",
+     "name": "Glucocorticoid receptor"
+    },
+    {
+     "id": "CHEMBL208",
+     "name": "Progesterone receptor"
+    }
+   ],
+   "mechanism": [
+    "Glucocorticoid receptor antagonist",
+    "Progesterone receptor antagonist"
+   ]
+  },
+  {
+   "name": "vorinostat",
+   "chembl": "CHEMBL98",
+   "smiles": "O=C(CCCCCCC(=O)Nc1ccccc1)NO",
+   "targets": [
+    {
+     "id": "CHEMBL325",
+     "name": "Histone deacetylase 1"
+    },
+    {
+     "id": "CHEMBL1829",
+     "name": "Histone deacetylase 3"
+    },
+    {
+     "id": "CHEMBL1865",
+     "name": "Protein deacetylase HDAC6"
+    },
+    {
+     "id": "CHEMBL1937",
+     "name": "Histone deacetylase 2"
+    }
+   ],
+   "mechanism": [
+    "Histone deacetylase 1 inhibitor",
+    "Histone deacetylase 3 inhibitor",
+    "Histone deacetylase 6 inhibitor",
+    "Histone deacetylase 2 inhibitor"
+   ]
+  }
+ ]
+}

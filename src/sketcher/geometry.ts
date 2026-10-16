@@ -1,0 +1,186 @@
+// Model↔screen transform, hit-testing and bond-direction math. y grows downward; angles in radians, atan2(dy, dx).
+import { BOND_LEN, PX_PER_UNIT } from '../types';
+import type { Doc, Hover, Selection, View } from '../types';
+
+export type Pt = { x: number; y: number };
+
+export const ATOM_R = 0.35; // model units
+export const BOND_R = 0.25;
+const STEP = Math.PI / 6;
+const TAU = Math.PI * 2;
+
+export const toScreen = (v: View, p: Pt): Pt => ({ x: p.x * PX_PER_UNIT * v.zoom + v.x, y: p.y * PX_PER_UNIT * v.zoom + v.y });
+export const toModel = (v: View, sx: number, sy: number): Pt => ({ x: (sx - v.x) / (PX_PER_UNIT * v.zoom), y: (sy - v.y) / (PX_PER_UNIT * v.zoom) });
+export const polar = (from: Pt, angle: number, len = BOND_LEN): Pt => ({ x: from.x + Math.cos(angle) * len, y: from.y + Math.sin(angle) * len });
+
+/** Nearest atom within ATOM_R*tol (tol > 1 for touch). */
+export function hitAtom(doc: Doc, x: number, y: number, tol = 1, exclude: number[] = []): number | null {
+  let best: number | null = null, bd = (ATOM_R * tol) ** 2;
+  for (const a of doc.atoms) {
+    const d = (a.x - x) ** 2 + (a.y - y) ** 2;
+    if (d <= bd && !exclude.includes(a.id)) { best = a.id; bd = d; }
+  }
+  return best;
+}
+
+function segDist(px: number, py: number, a: Pt, b: Pt): number {
+  const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+  const t = l2 ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2)) : 0;
+  return Math.hypot(px - a.x - t * dx, py - a.y - t * dy);
+}
+
+/** Atoms win over bonds. */
+export function hitTest(doc: Doc, x: number, y: number, tol = 1): Hover {
+  const a = hitAtom(doc, x, y, tol);
+  if (a !== null) return { kind: 'atom', id: a };
+  const at = new Map(doc.atoms.map((p) => [p.id, p]));
+  let best: Hover = null, bd = BOND_R * tol;
+  for (const b of doc.bonds) {
+    const p = at.get(b.a), q = at.get(b.b);
+    if (!p || !q) continue;
+    const d = segDist(x, y, p, q);
+    if (d <= bd) { best = { kind: 'bond', id: b.id }; bd = d; }
+  }
+  return best;
+}
+
+/** Drag angle snapped to 30° steps (free = Shift). */
+export const snapAngle = (dx: number, dy: number, free = false): number => {
+  const a = Math.atan2(dy, dx);
+  return free ? a : Math.round(a / STEP) * STEP;
+};
+
+/** End point of a new bond of BOND_LEN from `from` toward `to`. */
+export const bondEnd = (from: Pt, to: Pt, free = false): Pt => polar(from, snapAngle(to.x - from.x, to.y - from.y, free));
+
+const norm = (a: number) => ((a % TAU) + TAU) % TAU;
+
+/** Angle for the next bond on an atom: bisect the largest gap; degree 0 → up-right; degree 1 → 120° zigzag. */
+export function defaultDirection(doc: Doc, atomId: number): number {
+  const at = new Map(doc.atoms.map((p) => [p.id, p]));
+  const me = at.get(atomId);
+  if (!me) return 0;
+  const nbrsOf = (id: number) => doc.bonds.flatMap((b) => (b.a === id ? [b.b] : b.b === id ? [b.a] : [])).map((i) => at.get(i)!).filter(Boolean);
+  const nbrs = nbrsOf(atomId);
+  if (nbrs.length === 0) return -STEP;
+  const ang = nbrs.map((n) => Math.atan2(n.y - me.y, n.x - me.x));
+  if (nbrs.length === 1) {
+    const c1 = ang[0] + (2 * Math.PI) / 3, c2 = ang[0] - (2 * Math.PI) / 3;
+    // trans zigzag: new bond on the opposite side of the existing bond from the neighbour's other substituent
+    const n = nbrs[0];
+    const other = nbrsOf(n.id).find((o) => o.id !== atomId);
+    if (!other) return c1;
+    const dx = me.x - n.x, dy = me.y - n.y;
+    const side = dx * (other.y - n.y) - dy * (other.x - n.x);
+    const cross = (c: number) => dx * Math.sin(c) - dy * Math.cos(c);
+    return cross(c1) * side < 0 ? c1 : c2;
+  }
+  const s = ang.map(norm).sort((a, b) => a - b);
+  let bestGap = -1, bestAt = 0;
+  s.forEach((a, i) => {
+    const gap = i === s.length - 1 ? s[0] + TAU - a : s[i + 1] - a;
+    if (gap > bestGap) { bestGap = gap; bestAt = a; }
+  });
+  return norm(bestAt + bestGap / 2);
+}
+
+/** Atoms inside the rectangle, and bonds with both atoms inside. */
+export function rectSelect(doc: Doc, a: Pt, b: Pt): Selection {
+  const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
+  const inside = new Set(doc.atoms.filter((p) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1).map((p) => p.id));
+  return { atoms: [...inside], bonds: doc.bonds.filter((x) => inside.has(x.a) && inside.has(x.b)).map((x) => x.id) };
+}
+
+const DEG = Math.PI / 180;
+
+/** Regular n-gon vertices around `centre`, first vertex at `start` radians (y down, so angles run clockwise). */
+export function polyAt(n: number, centre: Pt, start: number, side = BOND_LEN): Pt[] {
+  const R = side / (2 * Math.sin(Math.PI / n));
+  return Array.from({ length: n }, (_, k) => polar(centre, start + (2 * Math.PI * k) / n, R));
+}
+
+/** Circumradius / apothem of a regular n-gon with the given side. */
+export const ringRadius = (n: number, side = BOND_LEN) => side / (2 * Math.sin(Math.PI / n));
+export const ringApothem = (n: number, side = BOND_LEN) => side / (2 * Math.tan(Math.PI / n));
+
+/** Ring outline for free placement: side = BOND_LEN, vertex up (flat sides for the square), rotated clockwise by rotationDeg. */
+export function ringPolygon(size: number, centre: Pt, rotationDeg = 0): Pt[] {
+  return polyAt(size, centre, (size === 4 ? -Math.PI / 4 : -Math.PI / 2) + rotationDeg * DEG);
+}
+
+/** Zigzag from start along the drag direction (30° snap unless shift). Bonds = round(len / (BOND_LEN·cos30°)), min 1; returns bonds+1 points. */
+export function chainPoints(start: Pt, end: Pt, shift = false): Pt[] {
+  const dx = end.x - start.x, dy = end.y - start.y;
+  const axis = snapAngle(dx, dy, shift);
+  const step = BOND_LEN * Math.cos(STEP);
+  const n = Math.max(1, Math.round(Math.hypot(dx, dy) / step));
+  const pts: Pt[] = [start];
+  for (let k = 0; k < n; k++) pts.push(polar(pts[k], axis + (k % 2 ? STEP : -STEP)));
+  return pts;
+}
+
+/** Sign (±1, 0 on the axis) of which side of the directed line a→b the point c lies on; matches DocView's normal n = (-uy, ux). */
+export const sideOf = (a: Pt, b: Pt, c: Pt): number => Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+
+const RING_MAX_PATH = 8; // ring size <= 9
+
+/**
+ * For every double bond that lies in a ring (size <= 9), the centroid of the smallest ring containing it.
+ * Bonds shared by two equally small rings use the ring whose centroid is on the side of the bond with more atoms.
+ * Non-ring double bonds are absent from the map. Pure: memoise per doc in the caller.
+ */
+export function ringCentroids(doc: Doc): Map<number, Pt> {
+  const at = new Map(doc.atoms.map((p) => [p.id, p]));
+  const nbrs = new Map<number, { to: number; bond: number }[]>();
+  for (const b of doc.bonds) {
+    if (!at.has(b.a) || !at.has(b.b)) continue;
+    (nbrs.get(b.a) ?? nbrs.set(b.a, []).get(b.a)!).push({ to: b.b, bond: b.id });
+    (nbrs.get(b.b) ?? nbrs.set(b.b, []).get(b.b)!).push({ to: b.a, bond: b.id });
+  }
+  const out = new Map<number, Pt>();
+  for (const bond of doc.bonds) {
+    if (bond.order !== 2) continue;
+    const pa = at.get(bond.a), pb = at.get(bond.b);
+    if (!pa || !pb) continue;
+    // BFS from b (not through this bond) → shortest ring path length
+    const dist = new Map<number, number>([[bond.b, 0]]);
+    for (let q = [bond.b]; q.length;) {
+      const next: number[] = [];
+      for (const u of q) {
+        const d = dist.get(u)!;
+        if (d >= RING_MAX_PATH) continue;
+        for (const e of nbrs.get(u) ?? []) if (e.bond !== bond.id && !dist.has(e.to)) { dist.set(e.to, d + 1); next.push(e.to); }
+      }
+      q.length = 0; q.push(...next);
+    }
+    const L = dist.get(bond.a);
+    if (L === undefined) continue;
+    // enumerate all shortest paths a → b (length L), each one a candidate ring
+    const rings: number[][] = [];
+    const walk = (u: number, path: number[]) => {
+      if (rings.length > 8) return;
+      const left = L - (path.length - 1);
+      if (left === 0) { if (u === bond.b) rings.push(path); return; }
+      for (const e of nbrs.get(u) ?? []) {
+        if (e.bond === bond.id || path.includes(e.to)) continue;
+        if (dist.get(e.to) === left - 1) walk(e.to, [...path, e.to]);
+      }
+    };
+    walk(bond.a, [bond.a]);
+    const cands = rings.map((r) => {
+      const ps = r.map((i) => at.get(i)!);
+      const c = { x: ps.reduce((s, p) => s + p.x, 0) / ps.length, y: ps.reduce((s, p) => s + p.y, 0) / ps.length };
+      return { c, side: sideOf(pa, pb, c) };
+    }).filter((r) => r.side !== 0);
+    if (!cands.length) continue;
+    let best = cands[0];
+    if (cands.some((r) => r.side !== best.side)) {
+      let pos = 0, neg = 0;
+      for (const p of doc.atoms) { const s = sideOf(pa, pb, p); if (s > 0) pos++; else if (s < 0) neg++; }
+      const want = pos >= neg ? 1 : -1;
+      best = cands.find((r) => r.side === want) ?? best;
+    }
+    out.set(bond.id, best.c);
+  }
+  return out;
+}

@@ -1,0 +1,37 @@
+import type { ComponentType } from 'react';
+import { MousePointer2, PenLine, Plus, Minus } from 'lucide-react';
+import { ChainIcon, UpStereo, DownStereo, UndefinedStereo } from './StereoIcons';
+import type { Tool } from '../types';
+
+export type ToolDef = { id: Tool; name: string; icon: ComponentType<{ size?: number; 'aria-hidden'?: boolean }>; hint: string; shortcut?: string };
+
+/** ChemSketch tool names, in toolbar order. */
+export const TOOLS: ToolDef[] = [
+  { id: 'select', name: 'Select/Move', icon: MousePointer2, shortcut: 'Esc',
+    hint: 'Drag to select, drag a selection to move it. Shift+click adds. Right-click empty canvas toggles tools.' },
+  { id: 'draw', name: 'Draw Normal', icon: PenLine,
+    hint: 'Click to place an atom, drag from an atom to draw a bond, click a bond to change its order.' },
+  { id: 'chain', name: 'Draw Chains', icon: ChainIcon,
+    hint: 'Drag to draw a chain; the count shows atoms' },
+  { id: 'stereoUp', name: 'Up Stereo Bonds', icon: UpStereo,
+    hint: 'Click a bond to make it a wedge. Click again to flip direction.' },
+  { id: 'stereoDown', name: 'Down Stereo Bonds', icon: DownStereo,
+    hint: 'Click a bond to make it hashed. Click again to flip direction.' },
+  { id: 'stereoEither', name: 'Undefined Stereo Bond', icon: UndefinedStereo,
+    hint: 'Click a bond to mark its stereo as undefined.' },
+  { id: 'chargePlus', name: 'Increment (+) Charge', icon: Plus, hint: 'Click an atom to add +1 charge.' },
+  { id: 'chargeMinus', name: 'Decrement (–) Charge', icon: Minus, hint: 'Click an atom to add −1 charge.' },
+];
+
+export const toolDef = (id: Tool): ToolDef => TOOLS.find((t) => t.id === id) ?? TOOLS[0];
+
+/** Tools before / after the first divider on the desktop toolbar. */
+export const MODE_TOOLS = TOOLS.slice(0, 3);
+export const EDIT_TOOLS = TOOLS.slice(3);
+
+export const ATOM_BAR = ['C', 'H', 'N', 'O', 'S', 'P', 'F', 'Cl', 'Br', 'I'];
+
+const COLORED = new Set(['N', 'O', 'S', 'P', 'F', 'Cl', 'Br', 'I']);
+export const elColor = (el: string) => (COLORED.has(el) ? `var(--el-${el})` : 'var(--el-other)');
+
+export const tip = (name: string, shortcut?: string) => (shortcut ? `${name} (${shortcut})` : name);

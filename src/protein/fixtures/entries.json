@@ -1,0 +1,43 @@
+{
+  "data": {
+    "entries": [
+      {
+        "rcsb_id": "1HSG",
+        "struct": { "title": "CRYSTAL STRUCTURE AT 1.9 ANGSTROMS RESOLUTION OF HUMAN IMMUNODEFICIENCY VIRUS (HIV-1) PROTEASE COMPLEXED WITH L-735,524" },
+        "exptl": [{ "method": "X-RAY DIFFRACTION" }],
+        "rcsb_entry_info": { "resolution_combined": [2.0], "experimental_method": "X-ray" },
+        "polymer_entities": [
+          { "rcsb_entity_source_organism": [{ "ncbi_scientific_name": "Human immunodeficiency virus 1" }] }
+        ],
+        "nonpolymer_entities": [
+          { "nonpolymer_comp": { "chem_comp": { "id": "MK1", "name": "N-[2(R)-HYDROXY-1(S)-INDANYL]-5-[(2(S)-TERTIARY BUTYLAMINOCARBONYL)-4(3-PYRIDYLMETHYL)PIPERAZINO]-4(S)-HYDROXY-2(R)-PHENYLMETHYLPENTANAMIDE" } } },
+          { "nonpolymer_comp": { "chem_comp": { "id": "SO4", "name": "SULFATE ION" } } }
+        ]
+      },
+      {
+        "rcsb_id": "4HHB",
+        "struct": { "title": "THE CRYSTAL STRUCTURE OF HUMAN DEOXYHAEMOGLOBIN AT 1.74 ANGSTROMS RESOLUTION" },
+        "exptl": [{ "method": "X-RAY DIFFRACTION" }],
+        "rcsb_entry_info": { "resolution_combined": [1.74], "experimental_method": "X-ray" },
+        "polymer_entities": [
+          { "rcsb_entity_source_organism": [{ "ncbi_scientific_name": "Homo sapiens" }] },
+          { "rcsb_entity_source_organism": [{ "ncbi_scientific_name": "Homo sapiens" }] }
+        ],
+        "nonpolymer_entities": [
+          { "nonpolymer_comp": { "chem_comp": { "id": "HEM", "name": "PROTOPORPHYRIN IX CONTAINING FE" } } },
+          { "nonpolymer_comp": { "chem_comp": { "id": "PO4", "name": "PHOSPHATE ION" } } },
+          { "nonpolymer_comp": { "chem_comp": { "id": "HEM", "name": "PROTOPORPHYRIN IX CONTAINING FE" } } }
+        ]
+      },
+      {
+        "rcsb_id": "2L3Y",
+        "struct": { "title": "Solution NMR structure of an apo protein" },
+        "exptl": [{ "method": "SOLUTION NMR" }],
+        "rcsb_entry_info": { "resolution_combined": null, "experimental_method": "NMR" },
+        "polymer_entities": [{ "rcsb_entity_source_organism": null }],
+        "nonpolymer_entities": null
+      },
+      null
+    ]
+  }
+}

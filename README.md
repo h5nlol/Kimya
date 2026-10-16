@@ -1,0 +1,47 @@
+# Kimya
+
+Kimya is a free, browser-based ChemSketch-style chemical structure editor and analysis workspace for pharmacy students. Everything runs in the browser with no backend and no account required.
+
+## Features
+
+- **2D Structure Drawing**: ChemSketch-style tools for atoms, bonds, chains, charges, stereo wedges, rings (place, attach, spiro, fuse), Table of Radicals (F6), and Template Window (F5) with drug scaffolds and amino acids.
+- **RDKit Validation & Properties**: Live valence checking, R/S and E/Z stereo descriptors, 2D coordinate cleanup (F9), molecular formula, molecular weight, monoisotopic mass, elemental composition, cLogP, TPSA, HBD/HBA, rotatable bonds, Lipinski Rule of 5, SMILES, InChI, and InChIKey.
+- **3D Molecular Viewer**: In-browser 3D conformer generation and MMFF94s force-field optimization in a Web Worker, interactive Balls and Sticks and Spacefill modes, atom colour schemes (CPK, Jmol, Rasmol, Monochrome, per-atom overrides), and bidirectional 2D/3D atom picking.
+- **ADME & Drug-Likeness**: Local evaluation of Lipinski, Ghose, Veber, and Egan rules, PAINS (480 SMARTS) and Brenk (102 SMARTS) structural alerts with canvas highlighting, and an interactive BOILED-Egg plot (GI absorption and BBB permeation).
+- **Target Lookup & Prediction**: Online ChEMBL similarity and bioactivity lookup for known single-protein targets, plus an offline experimental ChEMBL multitask neural network running via WebAssembly.
+- **Protein Viewer**: RCSB PDB search and interactive 3D protein visualization with cartoon, molecular surface, co-crystal ligand, and 5 Å binding-site residue views.
+- **Import, Export & Local Storage**: Open and export MOL (V2000), SDF, SMILES, SVG, and PNG; automatic local saving in IndexedDB; interactive onboarding tutorial in English and Arabic.
+
+## Development
+
+```sh
+npm install
+npm run dev
+npm run check
+```
+
+- `npm install` — install dependencies
+- `npm run dev` — start the Vite development server at `http://localhost:5173`
+- `npm run check` — run TypeScript type-checking (`tsc -b`) and the Vitest test suite (`vitest run`)
+- `npm run build` — build the production bundle into `dist/`
+
+## Third-Party Credits & Licences
+
+- **RDKit (`@rdkit/rdkit`)** — BSD-3-Clause
+- **OpenChemLib (`openchemlib`)** — BSD-3-Clause
+- **Three.js (`three`)** — MIT
+- **Mol\* (`molstar`)** — MIT
+- **ONNX Runtime Web (`onnxruntime-web`)** — MIT
+- **ChEMBL Multitask Target Prediction Model** — MIT
+- **RDKit PAINS & Brenk SMARTS Alert Filters** — BSD-3-Clause
+- **IBM Plex Sans & IBM Plex Sans Arabic (`@fontsource/ibm-plex-sans*`)** — SIL Open Font License 1.1 (OFL-1.1)
+- **Lucide Icons (`lucide-react`)** — ISC
+
+## Data Attributions
+
+- **RCSB Protein Data Bank (RCSB PDB)** — Protein structure metadata and BinaryCIF coordinate files accessed via RCSB PDB Search and Data APIs (https://www.rcsb.org).
+- **ChEMBL (EMBL-EBI)** — Compound similarity, bioactivity, and target data provided by the ChEMBL database at EMBL-EBI (https://www.ebi.ac.uk/chembl). ChEMBL data is licensed CC BY-SA 3.0; the bundled target names (`public/models/targets_37_names.json`) are derived from it.
+
+## Licence
+
+MIT — see [LICENSE](LICENSE).
