@@ -232,7 +232,7 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
           <span className="dock-box-summary">{box.size.join(' × ')}</span>
         </button>
         <div className="dock-hint">
-          {parsed?.ref ? `Around the co-crystal ligand ${parsed.ref.resName} (+4.5 Å per side, 16–26 Å).` : parsed ? 'No co-crystal ligand found: set the box by hand.' : 'Waiting for the structure…'}
+          {parsed?.ref ? `Around the co-crystal ligand ${parsed.ref.resName} (+4.5 Å per side, 16–26 Å).` : parsed ? 'Box position is a guess: no drug bound in this entry. Set it by hand.' : 'Waiting for the structure…'}
         </div>
         {boxOpen && (
           <div className="dock-box-editor">

@@ -21,6 +21,7 @@ import type { Expression } from 'molstar/lib/mol-script/language/expression';
 import lightSkinCss from 'molstar/build/viewer/theme/light.css?raw';
 import darkSkinCss from 'molstar/build/viewer/theme/dark.css?raw';
 import { IGNORED_LIGANDS } from './rcsb';
+import { preferDrugLike } from './additives';
 import { atomsToPdb, boxToPdb, segmentsToPdb } from './pdbText';
 import type { StructureFile } from './rcsb';
 
@@ -41,6 +42,8 @@ export type CanvasTheme = { bg: string; dark: boolean };
 
 export type Scene = {
   ligands: SiteLigand[];
+  /** Buffer / additive components present in the file (not waters); never offered as ligands. */
+  additives: string[];
   setVisible(rep: Rep, on: boolean): Promise<void>;
   /** null = whole protein (camera reset). Returns the 5 Å residues; labels go on those within 4 Å. */
   showSite(l: SiteLigand | null): Promise<string[]>;
@@ -78,13 +81,15 @@ const PAL = {
   dark: { label: Color(0xf4f4f5), ligandC: Color(0xf06292), poseC: Color(0xfacc15), pocketC: Color(0xa1a1aa), boxC: Color(0xa1a1aa) },
 };
 const CARTOON_SITE_ALPHA = 0.3; // protein ribbon fades behind the pocket so it cannot hide the ligand
-const LABEL_BG_OPACITY = 0.8;
-const LABEL_SIZE = 0.7;
+const LABEL_BG_OPACITY = 0.92;
+const LABEL_SIZE = 0.6;
+const LABEL_LAYOUT = { offsetZ: 1.5 }; // labels float in front of the sticks and the ligand (never hidden behind them); Mol* draws later labels over earlier ones on an opaque pill
 const CONTACT_A = 4; // Å: residues with any atom this close to the ligand get a label
-const FIT = 0.7; // ligand + contacts fill about this fraction of the view
+const FIT = 0.9; // ligand + contacts fill about this fraction of the view
 const SKIN_STYLE_ID = 'kimya-molstar-skin';
 
 type Sel = StateObjectSelector;
+const isWater = (c: string) => c === 'HOH' || c === 'DOD' || c === 'WAT' || c === 'H2O';
 
 function applyMolstarSkin(dark: boolean) {
   if (typeof document === 'undefined') return;
@@ -267,18 +272,23 @@ export async function createViewer(container: HTMLDivElement, theme: CanvasTheme
     let surface: Sel | undefined;
 
     // Ligand instances from the file (waters / buffer ions skipped via the shared ignore list).
-    const ligands: SiteLigand[] = [];
+    const found: SiteLigand[] = [];
+    const additives: string[] = [];
     Structure.eachAtomicHierarchyElement(sdata, {
       residue: (l) => {
         if (StructureProperties.entity.type(l) !== 'non-polymer') return;
         const comp = StructureProperties.atom.label_comp_id(l);
-        if (IGNORED_LIGANDS.has(comp)) return;
+        if (IGNORED_LIGANDS.has(comp)) {
+          if (!isWater(comp) && !additives.includes(comp)) additives.push(comp);
+          return;
+        }
         const chain = StructureProperties.chain.auth_asym_id(l);
         const seq = StructureProperties.residue.auth_seq_id(l);
         const key = `${comp}:${chain}:${seq}`;
-        if (!ligands.some((x) => x.key === key)) ligands.push({ key, comp, chain, seq });
+        if (!found.some((x) => x.key === key)) found.push({ key, comp, chain, seq });
       },
     });
+    const ligands = preferDrugLike(found); // cofactors (HEM, FAD...) stay selectable but a drug-like ligand is the default
 
     let siteRefs: Sel[] = [];
     let labels: Sel | undefined;
@@ -366,6 +376,7 @@ export async function createViewer(container: HTMLDivElement, theme: CanvasTheme
 
     return {
       ligands,
+      additives,
       async setVisible(r, on) {
         if (r === 'surface') {
           if (on && !surface && polymer) {
@@ -492,7 +503,7 @@ export async function createViewer(container: HTMLDivElement, theme: CanvasTheme
             type: 'label',
             color: 'uniform',
             colorParams: { value: pal.label },
-            typeParams: { level: 'residue', sizeFactor: LABEL_SIZE, ...labelBg() } as never,
+            typeParams: { level: 'residue', sizeFactor: LABEL_SIZE, ...LABEL_LAYOUT, ...labelBg() } as never,
           });
           siteRefs.push(near, labels);
           if (!labelsOn) setSubtreeVisibility(plugin.state.data, labels.ref, true);

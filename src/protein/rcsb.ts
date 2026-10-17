@@ -1,5 +1,6 @@
 // RCSB PDB client: Search API v2 (full text) + Data API GraphQL + chem_comp REST. Every call goes through fetchCached.
 import { fetchCached } from '../net/fetchCached';
+import { ADDITIVES } from './additives';
 
 export const PAGE_SIZE = 10;
 const META_TTL = 7;
@@ -8,14 +9,8 @@ const SEARCH_URL = 'https://search.rcsb.org/rcsbsearch/v2/query';
 const GRAPHQL_URL = 'https://data.rcsb.org/graphql';
 const CHEMCOMP_URL = 'https://data.rcsb.org/rest/v1/core/chemcomp';
 
-/**
- * Crystallisation buffer, solvent and spectator-ion components. They are real heteroatoms in the file
- * but never "the drug", so they are not offered as ligands (list tags in rows, binding-site picker).
- */
-export const IGNORED_LIGANDS: ReadonlySet<string> = new Set([
-  'HOH', 'DOD', 'NA', 'CL', 'K', 'MG', 'CA', 'ZN', 'MN', 'IOD', 'BR',
-  'SO4', 'PO4', 'GOL', 'EDO', 'PEG', 'PGE', 'PG4', 'ACT', 'DMS', 'FMT', 'TRS', 'BME', 'MPD', 'NO3',
-]);
+/** Buffer / additive / ion components are never "the drug": not offered as ligands (list tags, binding-site picker). See additives.ts. */
+export const IGNORED_LIGANDS = ADDITIVES;
 
 export type PolymerEntity = {
   description: string;

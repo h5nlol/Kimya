@@ -17,6 +17,7 @@ import {
   vDist,
 } from './templates';
 import { graphFromCoords } from './rmsd';
+import { isAdditive, preferDrugLike } from '../protein/additives';
 
 /** AutoDock types this Webina build accepts. It crashes (opaque C++ exception) on anything else, and metal/halogen names are case-sensitive. */
 export const VINA_AD_TYPES = new Set([
@@ -247,13 +248,11 @@ export function prepareReceptor(structure: string | InputAtom[], box?: DockingBo
 
 /* ------------------------------------------------------ co-crystal ligands */
 
-const NOT_LIGANDS = new Set(['HOH', 'WAT', 'DOD', 'H2O', 'SO4', 'PO4', 'GOL', 'EDO', 'PEG', 'ACT', 'DMS', 'NA', 'CL', 'K', 'MG', 'ZN', 'CA', 'MN', 'FE', 'CD', 'NI', 'CU', 'BR', 'IOD']);
-
-/** Distinct co-crystal ligand ids (largest first): HETATM groups of at least 6 heavy atoms that are not water, ions or common additives. */
+/** Distinct co-crystal ligand ids (largest first, cofactors like HEM after drug-like ones): HETATM groups of at least 6 heavy atoms that are not water, ions or crystallisation additives. */
 export function listCoCrystalLigands(structure: string | InputAtom[]): string[] {
   const size = new Map<string, number>();
   for (const a of atomsOf(structure)) {
-    if (!a.isHet || a.el === 'H' || NOT_LIGANDS.has(a.resName.toUpperCase())) continue;
+    if (!a.isHet || a.el === 'H' || isAdditive(a.resName)) continue;
     const k = `${a.resName}|${resKey(a)}`;
     size.set(k, (size.get(k) ?? 0) + 1);
   }
@@ -262,7 +261,8 @@ export function listCoCrystalLigands(structure: string | InputAtom[]): string[] 
     const id = k.split('|')[0];
     best.set(id, Math.max(best.get(id) ?? 0, n));
   }
-  return [...best].filter(([, n]) => n >= 6).sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  const ids = [...best].filter(([, n]) => n >= 6).sort((a, b) => b[1] - a[1]).map(([id]) => ({ comp: id }));
+  return preferDrugLike(ids).map((l) => l.comp);
 }
 
 /** The first complete instance of a co-crystal ligand (heavy atoms) with its docking box; null if the id is absent. */

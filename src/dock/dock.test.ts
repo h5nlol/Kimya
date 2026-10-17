@@ -170,6 +170,18 @@ describe('co-crystal ligand and box (1HSG / MK1)', () => {
   });
 });
 
+describe('which HETATM is the co-crystal ligand (additives are not)', () => {
+  const grp = (resName: string, resSeq: number, n: number): InputAtom[] =>
+    Array.from({ length: n }, (_, i) => ({ serial: i, name: `C${i}`, resName, chain: 'A', resSeq, ins: '', x: i, y: 0, z: 0, el: 'C', isHet: true }));
+  it('1HSG: MK1', () => expect(listCoCrystalLigands(PDB_1HSG)[0]).toBe('MK1'));
+  it('6Y3C-like entry (citrate FLC + water + ions + glycan): no co-crystal ligand', () => {
+    expect(listCoCrystalLigands([...grp('FLC', 1, 13), ...grp('HOH', 2, 1), ...grp('NAG', 3, 14), ...grp('SO4', 4, 5)])).toEqual([]);
+  });
+  it('HEM + a drug: the drug comes first, HEM stays listed', () => {
+    expect(listCoCrystalLigands([...grp('HEM', 1, 43), ...grp('IBP', 2, 15), ...grp('GOL', 3, 6)])).toEqual(['IBP', 'HEM']);
+  });
+});
+
 describe('receptor preparation (1HSG)', () => {
   const ref = findCoCrystalLigand(PDB_1HSG, 'MK1')!;
   const rec = prepareReceptor(PDB_1HSG, ref.box, 12);

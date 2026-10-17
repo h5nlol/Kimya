@@ -233,3 +233,31 @@ test('Q2: 1HSG info card, ligand focus, Draw in 2D, binding site (ligand visible
 
   expect([...foreign], 'only RCSB hosts are contacted (via fetchCached)').toEqual([]);
 });
+
+// Dockfix: residue labels stay readable (1HSG, 1EQG), additive-only entries (6Y3C) offer no drug site. Screenshots -> shots/dockfix/.
+test('dockfix: binding-site labels on 1HSG / 1EQG; 6Y3C has only an additive', async ({ page }, testInfo) => {
+  test.skip(phoneProject(testInfo), 'desktop screenshots only');
+  const bar = page.locator('.prot-bar');
+  const out = (n: string) => `shots/dockfix/${testInfo.project.name}-${n}.png`;
+  await openProtein(page);
+  for (const id of ['1HSG', '1EQG']) {
+    await loadEntry(page, id);
+    const siteBtn = bar.getByRole('button', { name: /Binding site/ });
+    await expect(siteBtn).toBeEnabled({ timeout: 30_000 });
+    await siteBtn.click();
+    await expect(page.locator('.prot-cur')).toContainText('residues within 5', { timeout: 30_000 });
+    await page.waitForTimeout(3500);
+    await page.screenshot({ path: out(`${id}-site`) });
+    await bar.getByRole('button', { name: 'Whole protein' }).click();
+    await page.getByRole('button', { name: 'Search', exact: true }).first().click();
+  }
+  // 6Y3C (COX-1) holds only citrate (FLC): no binding site, hint with the two good examples, Dock opens with a guessed box.
+  await loadEntry(page, '6Y3C');
+  await expect(bar.getByRole('button', { name: /Binding site/ })).toBeDisabled();
+  await expect(page.locator('.prot-hint')).toContainText('Only buffer/additive molecules');
+  await expect(page.locator('.prot-hint').getByRole('button', { name: '1EQG' })).toBeVisible();
+  await page.screenshot({ path: out('6Y3C-hint') });
+  await bar.getByRole('button', { name: 'Dock' }).click();
+  await expect(page.locator('.dock-panel')).toContainText('Box position is a guess: no drug bound in this entry', { timeout: 90_000 });
+  await page.screenshot({ path: out('6Y3C-dock') });
+});

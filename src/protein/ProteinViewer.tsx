@@ -28,7 +28,7 @@ type Props = {
   box: BoxSpec | null;
   /** Donor-acceptor pairs of the shown pose, drawn as dashed lines with distances; null = none. */
   hbonds: HBondSeg[] | null;
-  onLigands: (l: SiteLigand[]) => void;
+  onLigands: (l: SiteLigand[], additives: string[]) => void;
   /** Residue labels (e.g. "ASP 25") of the shown binding site; [] when none. */
   onSite: (residues: string[]) => void;
 };
@@ -121,7 +121,7 @@ export function ProteinViewer(props: Props) {
         const s = await viewer.load(file);
         if (dead) return;
         setScene(s);
-        latest.current.onLigands(s.ligands);
+        latest.current.onLigands(s.ligands, s.additives);
       } catch (e) {
         if (!dead) setMsg(e instanceof Error ? e.message : String(e));
       } finally {

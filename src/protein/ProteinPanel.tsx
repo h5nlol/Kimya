@@ -71,6 +71,7 @@ export function ProteinPanel({ phone, active, doc, onLoaded, onInsertSmiles, onS
   const [site, setSite] = useState(false);
   const [ligands, setLigands] = useState<SiteLigand[]>([]);
   const [ligKey, setLigKey] = useState<string | null>(null);
+  const [additives, setAdditives] = useState<string[]>([]);
   const [resetKey, setResetKey] = useState(0);
   const [siteRes, setSiteRes] = useState<string[]>([]);
   const abort = useRef<AbortController | null>(null);
@@ -121,7 +122,7 @@ export function ProteinPanel({ phone, active, doc, onLoaded, onInsertSmiles, onS
       const file = await fetchStructure(id);
       loadedId.current = id;
       setLoaded({ id, file });
-      setLigands([]); setLigKey(null); setSite(false); setSiteRes([]);
+      setLigands([]); setAdditives([]); setLigKey(null); setSite(false); setSiteRes([]);
       setPose(null); setDockBox(null); setHbonds(null); setDockText(null); setDockOpen(false); setDrawMsg(null); setEntryRow(null);
       setListOpen(false); // the viewer gets the whole pane; the Search button brings the list back
       setInfoOpen(!narrow);
@@ -143,7 +144,7 @@ export function ProteinPanel({ phone, active, doc, onLoaded, onInsertSmiles, onS
     }
   };
 
-  const onLigands = useCallback((l: SiteLigand[]) => { setLigands(l); setLigKey(l[0]?.key ?? null); }, []);
+  const onLigands = useCallback((l: SiteLigand[], add: string[]) => { setLigands(l); setAdditives(add); setLigKey(l[0]?.key ?? null); }, []);
 
   const onFocusLigand = useCallback((compId: string, name?: string) => {
     setFocusReq({ compId, name });
@@ -310,7 +311,7 @@ export function ProteinPanel({ phone, active, doc, onLoaded, onInsertSmiles, onS
           <button type="button" className="btn" aria-pressed={labels} disabled={!site} onClick={() => setLabels((v) => !v)}>Labels</button>
           <button type="button" className="btn" disabled={!loaded} onClick={() => { setSite(false); setResetKey((n) => n + 1); }}>Whole protein</button>
         </div>
-        {loaded && ligands.length > 0 && (
+        {loaded && (
           <div className="prot-grp">
             <button type="button" className="btn" aria-pressed={dockOpen} onClick={() => setDockOpen((v) => !v)} title="Dock your drawn molecule into this structure"><FlaskConical size={16} aria-hidden />Dock</button>
           </div>
@@ -318,7 +319,11 @@ export function ProteinPanel({ phone, active, doc, onLoaded, onInsertSmiles, onS
       </div>
       {loaded && ligands.length === 0 && (
         <p className="prot-hint muted">
-          No bound ligand in this entry, so there is no binding site to show or dock into. Try{' '}
+          {additives.length > 0
+            ? 'Only buffer/additive molecules (e.g. citrate) in this entry — no drug site to show or dock into. Try '
+            : 'No bound ligand in this entry, so there is no binding site to show or dock into. Try '}
+          <button type="button" className="prot-hint-btn" disabled={loadingId !== null} onClick={() => void load('1EQG')}>1EQG</button>
+          {' '}(COX-1 with ibuprofen) or{' '}
           <button type="button" className="prot-hint-btn" disabled={loadingId !== null} onClick={() => void load('1HSG')}>1HSG</button>
           {' '}(HIV protease with indinavir).
         </p>
