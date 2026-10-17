@@ -4,26 +4,26 @@
  "drugs": 87,
  "failed": [],
  "withOwnData": {
-  "top1": 0.8275862068965517,
+  "top1": 0.8620689655172413,
   "top5": 0.9885057471264368,
   "top10": 1,
   "medianRank": 1
  },
  "leaveOneOut": {
-  "top1": 0.8390804597701149,
-  "top5": 0.896551724137931,
+  "top1": 0.8620689655172413,
+  "top5": 0.9080459770114943,
   "top10": 0.9195402298850575,
   "medianRank": 1
  },
  "leaveOneOutMaxSim": {
-  "top1": 0.8160919540229885,
-  "top5": 0.896551724137931,
+  "top1": 0.8390804597701149,
+  "top5": 0.9080459770114943,
   "top10": 0.9195402298850575,
   "medianRank": 1
  },
  "perDrug": {
   "imatinib": {
-   "noisy-or, with own data": 4,
+   "noisy-or, with own data": 3,
    "noisy-or, leave-one-out": 1,
    "max-sim, leave-one-out": 1
   },
@@ -75,7 +75,7 @@
   "ruxolitinib": {
    "noisy-or, with own data": 1,
    "noisy-or, leave-one-out": 1,
-   "max-sim, leave-one-out": 3
+   "max-sim, leave-one-out": 2
   },
   "baricitinib": {
    "noisy-or, with own data": 1,
@@ -103,9 +103,9 @@
    "max-sim, leave-one-out": 1
   },
   "haloperidol": {
-   "noisy-or, with own data": 10,
-   "noisy-or, leave-one-out": 7,
-   "max-sim, leave-one-out": 7
+   "noisy-or, with own data": 9,
+   "noisy-or, leave-one-out": 6,
+   "max-sim, leave-one-out": 6
   },
   "risperidone": {
    "noisy-or, with own data": 1,
@@ -118,12 +118,12 @@
    "max-sim, leave-one-out": 1
   },
   "sulpiride": {
-   "noisy-or, with own data": 4,
+   "noisy-or, with own data": 2,
    "noisy-or, leave-one-out": 1,
    "max-sim, leave-one-out": 1
   },
   "metoclopramide": {
-   "noisy-or, with own data": 3,
+   "noisy-or, with own data": 2,
    "noisy-or, leave-one-out": null,
    "max-sim, leave-one-out": null
   },
@@ -153,7 +153,7 @@
    "max-sim, leave-one-out": 1
   },
   "atenolol": {
-   "noisy-or, with own data": 2,
+   "noisy-or, with own data": 1,
    "noisy-or, leave-one-out": 1,
    "max-sim, leave-one-out": 1
   },
@@ -189,7 +189,7 @@
   },
   "dexamethasone": {
    "noisy-or, with own data": 1,
-   "noisy-or, leave-one-out": 2,
+   "noisy-or, leave-one-out": 1,
    "max-sim, leave-one-out": 1
   },
   "spironolactone": {
@@ -233,7 +233,7 @@
    "max-sim, leave-one-out": 1
   },
   "methylphenidate": {
-   "noisy-or, with own data": 2,
+   "noisy-or, with own data": 1,
    "noisy-or, leave-one-out": 1,
    "max-sim, leave-one-out": 1
   },
@@ -270,7 +270,7 @@
   "captopril": {
    "noisy-or, with own data": 1,
    "noisy-or, leave-one-out": 1,
-   "max-sim, leave-one-out": 2
+   "max-sim, leave-one-out": 1
   },
   "losartan": {
    "noisy-or, with own data": 1,
@@ -284,8 +284,8 @@
   },
   "cetirizine": {
    "noisy-or, with own data": 1,
-   "noisy-or, leave-one-out": 9,
-   "max-sim, leave-one-out": 9
+   "noisy-or, leave-one-out": 4,
+   "max-sim, leave-one-out": 4
   },
   "loratadine": {
    "noisy-or, with own data": 2,
@@ -293,7 +293,7 @@
    "max-sim, leave-one-out": 1
   },
   "famotidine": {
-   "noisy-or, with own data": 3,
+   "noisy-or, with own data": 1,
    "noisy-or, leave-one-out": null,
    "max-sim, leave-one-out": null
   },
@@ -350,7 +350,7 @@
   "ipratropium": {
    "noisy-or, with own data": 1,
    "noisy-or, leave-one-out": 2,
-   "max-sim, leave-one-out": 4
+   "max-sim, leave-one-out": 2
   },
   "acetazolamide": {
    "noisy-or, with own data": 4,
@@ -439,8 +439,8 @@
   },
   "sunitinib": {
    "noisy-or, with own data": 1,
-   "noisy-or, leave-one-out": 3,
-   "max-sim, leave-one-out": 3
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
   },
   "sorafenib": {
    "noisy-or, with own data": 3,

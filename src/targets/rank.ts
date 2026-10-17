@@ -21,11 +21,19 @@ export type Row = {
   actives: number;        // distinct similar molecules with a potent measurement on this target
   measured: boolean;      // the query itself (same structure) has been measured on this target
   nearest: Support;       // the closest known active and its pChEMBL
+  docs: number;           // distinct documents (papers / deposits) behind the evidence
+  screening: boolean;     // evidence is only PubChem-BioAssay screening data, or a single assay: score is down-weighted
 };
 
 /** Noisy-OR of the cubed Tanimoto of every supporting molecule: one near-identical active is strong, many weaker ones add up, never above 1. */
 export const EVIDENCE_POWER = 3;
 export const evidenceScore = (sims: number[]): number => 1 - sims.reduce((acc, s) => acc * (1 - Math.pow(s, EVIDENCE_POWER)), 1);
+
+/** Screening-only evidence (every record from PubChem BioAssay, ChEMBL src_id 7) or a single assay is weak: HTS deposits hit many unrelated proteins. */
+export const SCREENING_SRC = 7;
+export const SCREENING_WEIGHT = 0.5;
+export const isScreening = (acts: { assay?: string; src?: number }[]): boolean =>
+  acts.every((a) => a.src === SCREENING_SRC) || (acts.every((a) => a.assay) && new Set(acts.map((a) => a.assay)).size < 2);
 
 export type AggregateOpts = { excludeSelf?: boolean; strategy?: Strategy };
 export type Strategy = 'noisy-or' | 'max-sim';
@@ -41,6 +49,7 @@ export function aggregate(ev: Evidence, species: Species, { excludeSelf = false,
   for (const f of family) simOf.set(f, 1);
 
   const per = new Map<string, Map<string, number>>(); // target → parent → best pChEMBL
+  const prov = new Map<string, { assay?: string; src?: number; doc?: string | null }[]>(); // target → provenance of the counted records
   for (const a of ev.acts) {
     if (a.target_organism !== species || a.pchembl_value == null) continue;
     const p = parseFloat(a.pchembl_value);
@@ -50,6 +59,9 @@ export function aggregate(ev: Evidence, species: Species, { excludeSelf = false,
     let m = per.get(a.target_chembl_id);
     if (!m) per.set(a.target_chembl_id, (m = new Map()));
     if (p > (m.get(parent) ?? 0)) m.set(parent, p);
+    let pv = prov.get(a.target_chembl_id);
+    if (!pv) prov.set(a.target_chembl_id, (pv = []));
+    pv.push({ assay: a.assay_chembl_id, src: a.src_id, doc: a.document_chembl_id });
   }
 
   const rows: (Row & { bestMeasured: number })[] = [];
@@ -58,16 +70,20 @@ export function aggregate(ev: Evidence, species: Species, { excludeSelf = false,
     const nearest = sup.reduce((a, b) => (b.sim > a.sim || (b.sim === a.sim && b.p > a.p) ? b : a));
     const own = sup.filter((s) => family.has(s.mol));
     const maxSim = nearest.sim;
+    const pv = prov.get(id)!;
+    const screening = isScreening(pv);
+    const docs = new Set(pv.map((x) => x.doc ?? x.assay)).size;
     rows.push({
-      id, maxSim, nearest, actives: sup.length, measured: own.length > 0,
-      score: strategy === 'max-sim' ? maxSim : evidenceScore(sup.map((s) => s.sim)),
+      id, maxSim, nearest, actives: sup.length, measured: own.length > 0, docs, screening,
+      score: (strategy === 'max-sim' ? maxSim : evidenceScore(sup.map((s) => s.sim))) * (screening ? SCREENING_WEIGHT : 1),
       bestMeasured: own.reduce((m, s) => Math.max(m, s.p), 0),
     });
   }
   // Measured first (most potent first), then by evidence.
-  rows.sort((a, b) => Number(b.measured) - Number(a.measured) || (a.measured ? b.bestMeasured - a.bestMeasured : 0)
-    || b.score - a.score || b.actives - a.actives || a.id.localeCompare(b.id));
-  return rows.map((r) => ({ id: r.id, score: r.score, maxSim: r.maxSim, actives: r.actives, measured: r.measured, nearest: r.nearest }));
+  const first = (r: Row) => r.measured && !r.screening;
+  rows.sort((a, b) => Number(first(b)) - Number(first(a)) || (first(a) ? b.bestMeasured - a.bestMeasured : 0)
+    || b.score - a.score || b.docs - a.docs || b.actives - a.actives || a.id.localeCompare(b.id));
+  return rows.map(({ bestMeasured, ...r }) => r);
 }
 
 // ---- protein classes ----

@@ -9,7 +9,11 @@ const quote = (ids: Iterable<string>) => [...ids].map(enc).join(',');
 
 /** A molecule the search found: its own id, its parent (salt-free, stereo-specific) id, and the Tanimoto similarity to the query (0..1). */
 export type Hit = { id: string; parent: string; sim: number };
-export type Activity = { molecule_chembl_id: string; target_chembl_id: string; target_organism: string | null; pchembl_value: string | null };
+export type Activity = {
+  molecule_chembl_id: string; target_chembl_id: string; target_organism: string | null; pchembl_value: string | null;
+  assay_chembl_id?: string; document_chembl_id?: string | null;
+  src_id?: number;        // ChEMBL data source: 1 = literature, 7 = PubChem BioAssay (screening deposits)
+};
 export type TargetInfo = {
   id: string; name: string; organism: string;
   gene: string;       // gene symbol, "" if ChEMBL has none
@@ -65,7 +69,7 @@ export async function fetchActivities(ids: string[], pages: number, { signal }: 
   const out: Activity[] = [];
   if (!ids.length) return out;
   let url: string | null = `${API}/activity.json?molecule_chembl_id__in=${quote(ids)}&pchembl_value__gte=6`
-    + `&only=molecule_chembl_id,target_chembl_id,target_organism,pchembl_value&limit=${ACT_PAGE}`;
+    + `&only=molecule_chembl_id,target_chembl_id,target_organism,pchembl_value,assay_chembl_id,document_chembl_id,src_id&limit=${ACT_PAGE}`;
   for (let p = 0; p < pages && url; p++) {
     const r: { activities: Activity[]; page_meta: { next: string | null } } = await fetchCached(url, { ttlDays: TTL, signal });
     out.push(...r.activities);

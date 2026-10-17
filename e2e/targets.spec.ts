@@ -187,9 +187,9 @@ test('targets (mocked): cancel, and a clear error with Retry', async ({ page }, 
   await page.screenshot({ path: `shots/p6/error-${testInfo.project.name}.png` });
 });
 
-for (const [name, smiles, expected] of [
-  ['ibuprofen', IBUPROFEN, ['PTGS1', 'PTGS2']],
-  ['imatinib', IMATINIB, ['ABL1', 'KIT', 'PDGFRB']],
+for (const [name, smiles, expected, topN] of [
+  ['ibuprofen', IBUPROFEN, ['PTGS1', 'PTGS2'], 3],   // screening-only targets (BLM, LMNA...) must not outrank the COX enzymes
+  ['imatinib', IMATINIB, ['ABL1'], 5],
 ] as const) {
   test(`targets (live): ${name}`, async ({ page }, testInfo) => {
     test.setTimeout(150_000);
@@ -206,7 +206,7 @@ for (const [name, smiles, expected] of [
     if (await table.isVisible()) {
       const genes = await page.locator('.tg-table .tg-gene').allTextContents();
       console.log(`${name} top 10: ${genes.slice(0, 10).join(', ')}`);
-      expect(genes.slice(0, 10).some((g) => (expected as readonly string[]).includes(g))).toBe(true);
+      expect(genes.slice(0, topN).some((g) => (expected as readonly string[]).includes(g))).toBe(true);
     } else {
       console.log(`${name}: ended with: ${await (await failure.isVisible() ? failure : none).first().textContent()}`);
     }

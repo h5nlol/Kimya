@@ -63,6 +63,38 @@ describe('aggregate', () => {
   });
 });
 
+describe('screening down-weight', () => {
+  const a = (mol: string, target: string, assay: string, src: number, doc: string): Activity =>
+    ({ ...act(mol, target, '7.0'), assay_chembl_id: assay, src_id: src, document_chembl_id: doc });
+  const e: Evidence = {
+    family: ['CHEMBL100'], source: 'ChEMBL',
+    hits: [{ id: 'CHEMBL100', parent: 'CHEMBL100', sim: 1 }, { id: 'CHEMBL200', parent: 'CHEMBL200', sim: 0.8 }],
+    acts: [
+      a('CHEMBL100', 'T_HTS', 'A1', 7, 'D1'),                                   // measured, but only a PubChem BioAssay deposit
+      a('CHEMBL200', 'T_HTS', 'A2', 7, 'D2'),
+      a('CHEMBL200', 'T_ONE', 'A3', 1, 'D3'),                                   // neighbour measured in a single assay
+      { ...a('CHEMBL100', 'T_REAL', 'A4', 1, 'D4'), pchembl_value: '8.0' }, a('CHEMBL200', 'T_REAL', 'A5', 1, 'D5'),
+      a('CHEMBL200', 'T_MIX', 'A6', 7, 'D6'), a('CHEMBL100', 'T_MIX', 'A7', 1, 'D7'),
+    ],
+  };
+  const rows = aggregate(e, 'Homo sapiens');
+  const by = (id: string) => rows.find((r) => r.id === id)!;
+  it('halves the score of PubChem-only or single-assay targets and flags them', () => {
+    expect(by('T_HTS')).toMatchObject({ screening: true, score: 0.5 });
+    expect(by('T_ONE').screening).toBe(true);
+    expect(by('T_ONE').score).toBeCloseTo(0.5 * evidenceScore([0.8]), 10);
+    expect(by('T_REAL')).toMatchObject({ screening: false, docs: 2 });
+    expect(by('T_MIX').screening).toBe(false);
+  });
+  it('does not let screening-only targets jump the queue as "measured"', () => {
+    expect(rows.map((r) => r.id)).toEqual(['T_REAL', 'T_MIX', 'T_HTS', 'T_ONE']);
+  });
+  it('prefers more independent documents on equal scores', () => {
+    const more = { ...e, acts: [a('CHEMBL200', 'T_A', 'X1', 1, 'P1'), a('CHEMBL200', 'T_A', 'X2', 1, 'P2'), a('CHEMBL200', 'T_B', 'Y1', 1, 'P3'), a('CHEMBL200', 'T_B', 'Y2', 1, 'P3')] };
+    expect(aggregate(more, 'Homo sapiens').map((r) => r.id)).toEqual(['T_A', 'T_B']);
+  });
+});
+
 describe('protein classes', () => {
   const node = (id: number, parent: number | null, level: number, name: string): [number, ClassNode] => [id, { id, parent, level, name }];
   const tree = new Map<number, ClassNode>([
