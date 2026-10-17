@@ -1,169 +1,246 @@
-import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ExternalLink } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Download, Maximize2, Minimize2 } from 'lucide-react';
 import type { Doc } from '../types';
 import { getRDKit } from '../chem/rdkit';
-import { isModelLoaded, MEASURED, predictTargets } from '../targets/predict';
-import type { TargetPrediction } from '../targets/predict';
-import { findSimilarTargets } from '../targets/chembl';
-import type { SimilarResult } from '../targets/chembl';
+import { download } from '../io/export';
 import { largestFragmentSmiles } from '../targets/structure';
-import { zToFill, Z_FULL } from '../targets/scoring';
+import { collectEvidence, emptyDetails, loadDetails, messageOf, rankedRows, withBudget } from '../targets/run';
+import type { Details, Progress } from '../targets/run';
+import { breakdown, classCategory, classLabel, SPECIES, toCsv } from '../targets/rank';
+import type { Evidence, Row, Species } from '../targets/rank';
+import summaryJson from '../targets/eval/summary.json';
 
 const chemblUrl = (id: string) => `https://www.ebi.ac.uk/chembl/explore/target/${id}`;
-const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const uniprotUrl = (acc: string) => `https://www.uniprot.org/uniprotkb/${acc}/entry`;
+const SHOW = [15, 25, 50, 0] as const; // 0 = all
 
-function ChemblLink({ id, name }: { id: string; name: string }) {
+type Summary = { drugs?: number; withOwnData?: { top10?: number }; leaveOneOut?: { top10?: number } };
+const summary = summaryJson as unknown as Summary;
+const pct = (x?: number) => (x === undefined ? null : Math.round(x * 100));
+
+type Result = { smiles: string; doc: Doc; ev: Evidence; d: Details; multi: boolean; species: Species; v: number; at: Date };
+
+const isAbort = (e: unknown) => (e as { name?: string } | null)?.name === 'AbortError';
+
+function Ext({ href, children, label }: { href: string; children: string; label: string }) {
+  return <a className="tg-link" href={href} target="_blank" rel="noopener" aria-label={label}>{children}</a>;
+}
+
+function EvidenceBar({ score }: { score: number }) {
+  const s = score.toFixed(2);
   return (
-    <a className="btn-icon target-link" href={chemblUrl(id)} target="_blank" rel="noopener" aria-label={`Open ${name} in ChEMBL`} title="Open in ChEMBL">
-      <ExternalLink size={16} aria-hidden />
-    </a>
+    <span className="tg-ev" role="img" aria-label={`Similarity evidence ${s} out of 1`}>
+      <span className="tg-bar"><span style={{ width: `${Math.round(score * 100)}%` }} /></span>
+      <span className="num tg-ev-n">{s}</span>
+    </span>
   );
 }
 
-function PredictionRow({ p }: { p: TargetPrediction }) {
-  const sign = p.z >= 0 ? '+' : '−';
-  const z = `${sign}${Math.abs(p.z).toFixed(1)}`;
+function TargetRow({ row, d, onDraw }: { row: Row; d: Details; onDraw: (smiles: string) => void }) {
+  const info = d.info.get(row.id)!;
+  const path = d.classes.get(info.classAcc) ?? [];
+  const smiles = d.smiles.get(row.nearest.mol);
   return (
-    <li className="target-row">
-      <div className="target-main">
-        <span className="target-name">{p.name}</span>
-        {p.organism && <span className="target-org">{p.organism}</span>}
-        <div className="target-conf">
-          <span className="conf" role="img" aria-label={`Relative score ${z} standard deviations above typical`}><span style={{ width: `${Math.round(zToFill(p.z) * 100)}%` }} /></span>
-          <span className="num conf-n">{z} σ</span>
-        </div>
+    <div className="tg-row" role="row">
+      <div className="tg-c tg-target" role="cell">
+        <span className="tg-name">{info.name}</span>
+        {row.measured && <span className="tg-badge" title="Your structure itself has a potent measurement on this target in ChEMBL">Measured</span>}
+        <span className="tg-near">
+          Closest active · pChEMBL {row.nearest.p.toFixed(1)} · similarity {row.nearest.sim.toFixed(2)}
+          {smiles && (
+            <button type="button" className="btn-text tg-smiles" title={`Draw ${smiles} on the canvas`} aria-label={`Draw the closest active on the canvas: ${smiles}`} onClick={() => onDraw(smiles)}>{smiles}</button>
+          )}
+        </span>
       </div>
-      <ChemblLink id={p.id} name={p.name} />
-    </li>
+      <div className="tg-c tg-gene" role="cell" data-label="Common name">{info.gene || '—'}</div>
+      <div className="tg-c tg-uni" role="cell" data-label="UniProt">{info.uniprot ? <Ext href={uniprotUrl(info.uniprot)} label={`${info.name} in UniProt`}>{info.uniprot}</Ext> : '—'}</div>
+      <div className="tg-c tg-chembl" role="cell" data-label="ChEMBL"><Ext href={chemblUrl(row.id)} label={`${info.name} in ChEMBL`}>{row.id}</Ext></div>
+      <div className="tg-c tg-class" role="cell" data-label="Class">{classLabel(path)}</div>
+      <div className="tg-c tg-evc" role="cell" data-label="Similarity evidence"><EvidenceBar score={row.score} /></div>
+      <div className="tg-c tg-act num" role="cell" data-label="Known actives">{row.actives}</div>
+    </div>
   );
 }
 
-const outOf100 = Math.round(MEASURED.top10 * 100);
-
-type Run<T> = { smiles: string; doc: Doc; data: T };
-
-/** Targets tab: a local ChEMBL model guesses likely targets (offline after the first load); an optional ChEMBL lookup shows known targets of similar compounds. */
-export function TargetsPanel({ doc }: { doc: Doc }) {
-  const [pred, setPred] = useState<Run<TargetPrediction[]> | null>(null);
-  const [busy, setBusy] = useState<'predict' | 'similar' | null>(null);
+/**
+ * Targets tab: finds likely protein targets from the measured activities of similar compounds in ChEMBL (SwissTargetPrediction's 2D idea,
+ * public data only). Runs only when the button is pressed. Every network call goes through fetchCached; the whole run has a 60 s budget.
+ */
+export function TargetsPanel({ doc, onInsertSmiles }: { doc: Doc; onInsertSmiles?: (smiles: string) => Promise<boolean> }) {
+  const [species, setSpecies] = useState<Species>('Homo sapiens');
+  const [result, setResult] = useState<Result | null>(null);
+  const [prog, setProg] = useState<Progress | null>(null);
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [sim, setSim] = useState<Run<SimilarResult> | null>(null);
-  const [simErr, setSimErr] = useState<string | null>(null);
-  const [multi, setMulti] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [show, setShow] = useState<(typeof SHOW)[number]>(15);
+  const [filter, setFilter] = useState('');
+  const [wide, setWide] = useState(false);
   const ctl = useRef<AbortController | null>(null);
   useEffect(() => () => ctl.current?.abort(), []);
 
-  /** Canonical SMILES of the largest fragment, or reports the problem and returns null. */
-  const smilesOf = async (setError: (m: string) => void): Promise<string | null> => {
-    await getRDKit();
-    const r = largestFragmentSmiles(doc);
-    if (!r) { setError("This structure can't be analyzed. Check it for valence errors."); return null; }
-    setMulti(r.fragments > 1);
-    return r.smiles;
-  };
-
-  const predict = async () => {
-    const snap = doc;
-    setBusy('predict'); setErr(null);
-    try {
-      const smiles = await smilesOf(setErr);
-      if (smiles) setPred({ smiles, doc: snap, data: await predictTargets(smiles) });
-    } catch (e) {
-      setErr(msg(e));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const similar = async () => {
-    const snap = doc;
+  /** One cancellable, time-boxed run. `work` gets the signal and the progress callback. */
+  const run = async (work: (signal: AbortSignal, onProgress: (p: Progress) => void) => Promise<void>) => {
     ctl.current?.abort();
     const c = (ctl.current = new AbortController());
-    setBusy('similar'); setSimErr(null);
+    setBusy(true); setErr(null); setNote(null); setProg({ stage: 'Starting…', step: 0, total: 1 });
     try {
-      const smiles = await smilesOf(setSimErr);
-      if (smiles) setSim({ smiles, doc: snap, data: await findSimilarTargets(smiles, c.signal) });
+      await withBudget(c.signal, (sig) => work(sig, setProg));
     } catch (e) {
-      if ((e as { name?: string })?.name !== 'AbortError') setSimErr(msg(e));
+      if (isAbort(e)) setNote('Cancelled.');
+      else { console.error('[targets]', e); setErr(messageOf(e)); }
     } finally {
-      setBusy(null);
+      if (ctl.current === c) { setBusy(false); setProg(null); }
     }
+  };
+
+  const predict = () => run(async (signal, onProgress) => {
+    const snap = doc;
+    await getRDKit();
+    const r = largestFragmentSmiles(snap);
+    if (!r) throw new Error("This structure can't be analyzed. Check it for valence errors.");
+    const { evidence } = await collectEvidence(r.smiles, { signal, onProgress });
+    const d = emptyDetails();
+    await loadDetails(evidence, d, species, { signal, onProgress });
+    setResult({ smiles: r.smiles, doc: snap, ev: evidence, d, multi: r.fragments > 1, species, v: 0, at: new Date() });
+    setFilter('');
+  });
+
+  const changeSpecies = (s: Species) => {
+    setSpecies(s);
+    const cur = result;
+    if (!cur) return;
+    void run(async (signal, onProgress) => {
+      await loadDetails(cur.ev, cur.d, s, { signal, onProgress });
+      setResult({ ...cur, species: s, v: cur.v + 1, at: new Date() });
+    });
   };
 
   const empty = doc.atoms.length === 0;
-  const stale = !!pred && pred.doc !== doc;
-  const simStale = !!sim && sim.doc !== doc;
-  const loading = busy === 'predict' && !isModelLoaded();
+  const stale = !!result && result.doc !== doc;
+  const rows = useMemo(() => (result ? rankedRows(result.ev, result.d, result.species) : []), [result]);
+  const top = show ? rows.slice(0, show) : rows;
+  const classes = result ? breakdown(top.map((r) => classCategory(result.d.classes.get(result.d.info.get(r.id)!.classAcc) ?? []))) : [];
+  const q = filter.trim().toLowerCase();
+  const shown = !q || !result ? top : top.filter((r) => {
+    const i = result.d.info.get(r.id)!;
+    return [i.name, i.gene, i.uniprot, r.id, classLabel(result.d.classes.get(i.classAcc) ?? [])].some((t) => t.toLowerCase().includes(q));
+  });
+
+  const draw = async (smiles: string) => {
+    setNote(null);
+    if (!onInsertSmiles || !(await onInsertSmiles(smiles))) setNote("That structure couldn't be drawn.");
+  };
+
+  const exportCsv = () => {
+    if (!result) return;
+    const { d } = result;
+    const csv = toCsv(
+      ['Target', 'Common name', 'UniProt', 'ChEMBL ID', 'Class', 'Similarity evidence', 'Known actives', 'Measured for this structure', 'Closest active (SMILES)', 'Closest active pChEMBL', 'Closest active similarity'],
+      top.map((r) => {
+        const i = d.info.get(r.id)!;
+        return [i.name, i.gene, i.uniprot, r.id, classLabel(d.classes.get(i.classAcc) ?? []), r.score.toFixed(3), r.actives, r.measured ? 'yes' : 'no',
+          d.smiles.get(r.nearest.mol) ?? '', r.nearest.p.toFixed(2), r.nearest.sim.toFixed(3)];
+      }));
+    download(csv, 'targets.csv', 'text/csv');
+  };
+
+  const nSimilar = result ? new Set(result.ev.hits.filter((h) => !result.ev.family.includes(h.parent)).map((h) => h.parent)).size : 0;
+  const own = pct(summary.withOwnData?.top10), loo = pct(summary.leaveOneOut?.top10);
   return (
-    <div className="props-body targets">
-      <p className="targets-label">Prediction, not fact. Look up what is already known about similar compounds first.</p>
+    <div className={`props-body targets${wide ? ' wide' : ''}`}>
+      <p className="targets-label">Prediction from similar known actives (ChEMBL), not fact.</p>
 
-      <section className="prop-sec targets-sim">
-        <div className="adme-bar">
-          <button type="button" className="btn" disabled={empty || busy !== null} onClick={similar}>
-            {busy === 'similar' ? 'Searching ChEMBL…' : 'Find known targets of similar compounds'}
-          </button>
-          {simStale && <span className="adme-stale" role="status">Out of date — Search again</span>}
-        </div>
-        {empty && !sim && <p className="props-note">Draw a structure, then press the button.</p>}
-        {simErr && (
-          <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <p className="props-note" style={{ margin: 0 }}>
-              <AlertTriangle size={16} aria-hidden style={{ color: 'var(--danger)', verticalAlign: 'text-bottom', marginRight: 6 }} />
-              {simErr}
-            </p>
-            <button type="button" className="btn-text" disabled={busy !== null} onClick={similar}>Try again</button>
-          </div>
-        )}
-        {sim && (
-          <div className={simStale ? 'stale' : undefined}>
-            <h3>Known targets of similar compounds</h3>
-            {sim.data.targets.length === 0 ? (
-              <p className="props-note">No potent activities found for the {sim.data.compounds.length} most similar compounds.</p>
-            ) : (
-              <ul className="target-list">
-                {sim.data.targets.slice(0, 10).map((t) => (
-                  <li key={t.id} className="target-row">
-                    <div className="target-main">
-                      <span className="target-name">{t.name}</span>
-                      {t.organism && <span className="target-org">{t.organism}</span>}
-                      <span className="target-ev num">{t.compounds} of {sim.data.compounds.length} compounds · best pChEMBL {t.best.toFixed(1)}</span>
-                    </div>
-                    <ChemblLink id={t.id} name={t.name} />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-        <p className="adme-caption">Uses the public ChEMBL service (measured activities of the 5 most similar compounds); results are cached.</p>
-      </section>
+      <div className="tg-head">
+        <label className="tg-species">
+          <span className="tg-species-l">Species</span>
+          <select className="field" value={species} disabled={busy} onChange={(e) => changeSpecies(e.target.value as Species)}>
+            {SPECIES.map((s) => <option key={s} value={s}>{s}</option>)}
+          </select>
+        </label>
+        <button type="button" className="btn btn-primary" disabled={empty || busy} onClick={predict}>Predict targets</button>
+        {busy && <button type="button" className="btn" onClick={() => ctl.current?.abort()}>Cancel</button>}
+        <button type="button" className="btn-icon tg-widen" aria-pressed={wide} aria-label={wide ? 'Narrow the panel' : 'Widen the panel to show the table'} title={wide ? 'Narrow the panel' : 'Widen the panel'} onClick={() => setWide((w) => !w)}>
+          {wide ? <Minimize2 size={16} aria-hidden /> : <Maximize2 size={16} aria-hidden />}
+        </button>
+      </div>
 
-      <details className="prop-sec targets-model">
-        <summary className="btn-text">Experimental: model-based guesses</summary>
-        <p className="props-note">
-          A model trained on ChEMBL 37 data guesses targets from the structure alone. We tested it on {MEASURED.drugs} approved drugs with known targets:
-          a known target was in its top 10 for only about {outOf100} of every 100 drugs (picking at random would give about {Math.round(MEASURED.chanceTop10 * 100)}).
-          Treat these as hints to check, not answers.
-        </p>
-        <div className="adme-bar">
-          <button type="button" className="btn" disabled={empty || busy !== null} onClick={predict}>{busy === 'predict' ? 'Predicting…' : 'Predict targets'}</button>
-          {stale && <span className="adme-stale" role="status">Out of date — Predict again</span>}
+      {busy && prog && <p className="props-note tg-prog" role="status">{prog.stage} {prog.step}/{prog.total}</p>}
+      {empty && !result && !busy && <p className="props-note">Draw a structure, then press Predict targets.</p>}
+      {note && !busy && <p className="props-note" role="status">{note}</p>}
+      {err && (
+        <div className="tg-err" role="alert">
+          <p className="props-note"><AlertTriangle size={16} aria-hidden style={{ color: 'var(--danger)', verticalAlign: 'text-bottom', marginRight: 6 }} />{err}</p>
+          <button type="button" className="btn" disabled={busy || empty} onClick={predict}>Retry</button>
         </div>
-        {loading && <p className="props-note" role="status">Loading prediction model (about 6 MB, first time only)…</p>}
-        {err && <p className="props-error" role="alert">{err}</p>}
-        {pred && (
-          <div className={stale ? 'stale' : undefined} aria-label="Predicted targets">
-            <h3>Possible targets</h3>
-            <ol className="target-list">{pred.data.map((p) => <PredictionRow key={p.id} p={p} />)}</ol>
-            <p className="adme-caption">
-              Relative score: how unusually high the model scores this target for your molecule compared with typical drug-like molecules
-              (σ = standard deviations; the bar is full at +{Z_FULL} σ). It is not a probability or a confidence.
-            </p>
-            {multi && <p className="props-note">Largest fragment only.</p>}
-          </div>
-        )}
-      </details>
+      )}
+
+      {result && (
+        <div className={stale ? 'stale' : undefined} aria-label="Predicted targets">
+          {stale && <p className="adme-stale" role="status">Out of date: press Predict targets again.</p>}
+          <p className="props-note">
+            {result.ev.family.length
+              ? 'This structure is in ChEMBL (any stereochemistry or salt form). Targets it was measured on come first, marked Measured.'
+              : 'This structure is not in ChEMBL, so every target below comes from similar compounds.'}
+            {` Based on ${nSimilar} similar ${nSimilar === 1 ? 'compound' : 'compounds'} (${result.ev.source}).`}
+            {result.multi && ' Largest fragment only.'}
+            {` Updated ${result.at.toLocaleTimeString()}.`}
+          </p>
+          {result.ev.note && <p className="props-note">{result.ev.note}</p>}
+
+          {rows.length === 0 ? (
+            <p className="props-note">No potent activities (pChEMBL 6 or higher) were found for similar compounds in {result.species}. Try another species.</p>
+          ) : (
+            <>
+              <section className="tg-classes" aria-label="Target classes">
+                <h3>Target classes{show ? ` (top ${Math.min(show, rows.length)})` : ` (all ${rows.length})`}</h3>
+                <ul>
+                  {classes.map((c, i) => (
+                    <li key={c.label} className={i === 0 ? 'top' : undefined}>
+                      <span className="tg-cl">{c.label}</span>
+                      <span className="tg-cbar" aria-hidden><span style={{ width: `${c.pct}%` }} /></span>
+                      <span className="num tg-cp">{c.pct.toFixed(0)}%</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+
+              <div className="tg-tools">
+                <label className="tg-show">
+                  <span>Show</span>
+                  <select className="field" value={show} onChange={(e) => setShow(Number(e.target.value) as (typeof SHOW)[number])}>
+                    {SHOW.map((n) => <option key={n} value={n}>{n || 'All'}</option>)}
+                  </select>
+                </label>
+                <input className="field tg-filter" type="search" placeholder="Filter targets" aria-label="Filter targets" value={filter} onChange={(e) => setFilter(e.target.value)} />
+                <button type="button" className="btn tg-csv" onClick={exportCsv}><Download size={16} aria-hidden /> CSV</button>
+              </div>
+
+              <div className="tg-table" role="table" aria-label="Predicted targets, best first">
+                <div className="tg-row tg-headrow" role="row">
+                  <span role="columnheader">Target</span>
+                  <span role="columnheader">Common name</span>
+                  <span role="columnheader">UniProt</span>
+                  <span role="columnheader">ChEMBL ID</span>
+                  <span role="columnheader">Class</span>
+                  <span role="columnheader" title="Tanimoto similarity of the closest known active, raised when several similar compounds are active. Not a probability.">Similarity evidence</span>
+                  <span role="columnheader">Known actives</span>
+                </div>
+                {shown.map((r) => <TargetRow key={r.id} row={r} d={result.d} onDraw={draw} />)}
+                {shown.length === 0 && <p className="props-note">No target matches the filter.</p>}
+              </div>
+              <p className="adme-caption">
+                Similarity evidence is how close the nearest known active is to your molecule (Tanimoto, 0 to 1), raised when several similar compounds are active. It is not a probability.
+                Known actives are similar compounds with a measured pChEMBL of 6 or more on that target.
+              </p>
+            </>
+          )}
+        </div>
+      )}
+      <p className="adme-caption tg-foot">
+        Uses the public ChEMBL service, with PubChem as a fallback; results are cached on this device.
+        {summary.drugs && own !== null && loo !== null && ` Checked on ${summary.drugs} approved drugs: a known target was in the top 10 for ${own}% when the drug itself is in ChEMBL, and for ${loo}% when it is left out, as for a new molecule.`}
+      </p>
     </div>
   );
 }

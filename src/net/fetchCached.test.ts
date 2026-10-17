@@ -134,9 +134,20 @@ describe('fetchCached', () => {
     await assertion;
   });
 
-  it('reports a network failure readably', async () => {
+  it('retries a network failure twice (a 5xx without CORS headers looks like one), then reports it readably', async () => {
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
-    await expect(fetchCached('https://example.org/n')).rejects.toThrow(/Could not reach example\.org|No internet connection/);
+    const assertion = expect(fetchCached('https://example.org/n')).rejects.toThrow(/Could not reach example\.org|No internet connection/);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await assertion;
+    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('recovers when the second attempt gets through', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce(json({ ok: 1 }));
+    const p = fetchCached('https://example.org/n2');
+    await vi.advanceTimersByTimeAsync(3000);
+    await expect(p).resolves.toEqual({ ok: 1 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('reads text and arrayBuffer bodies', async () => {

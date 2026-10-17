@@ -316,6 +316,16 @@ export function ProteinPanel({ phone, active, doc, onLoaded, onInsertSmiles, onS
           </div>
         )}
       </div>
+      {loaded && ligands.length === 0 && (
+        <p className="prot-hint muted">
+          No bound ligand in this entry, so there is no binding site to show or dock into. Try{' '}
+          <button type="button" className="prot-hint-btn" disabled={loadingId !== null} onClick={() => void load('1HSG')}>1HSG</button>
+          {' '}(HIV protease with indinavir).
+        </p>
+      )}
+      {loaded && ligands.length > 0 && (
+        <p className="prot-hint muted">Dock: places the molecule you drew into this binding site.</p>
+      )}
       {loaded && (
         <div className="prot-cur" data-site={siteRes.join(', ')} aria-live="polite">
           <b>{loaded.id}</b>{ligands.length === 0 ? ' · no ligand' : ''}{siteKey && siteRes.length > 0 ? ` · ${siteRes.length} residues within 5 Å` : ''}

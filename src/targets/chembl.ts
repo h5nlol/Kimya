@@ -1,46 +1,120 @@
-// Secondary, button-only lookup: ChEMBL REST similarity (70%) → top 5 compounds → their potent activities → targets.
-// Everything goes through fetchCached (rate limit, retry, 7-day cache). Never runs automatically.
+// ChEMBL REST client for the target finder. Every call goes through fetchCached (1 req/s, retry, IndexedDB cache).
+// Response shapes were checked against the live service (2026-10): see the comments next to each call.
 import { fetchCached } from '../net/fetchCached';
 
-const API = 'https://www.ebi.ac.uk/chembl/api/data';
+export const API = 'https://www.ebi.ac.uk/chembl/api/data';
 const TTL = 7;
+const enc = encodeURIComponent;
+const quote = (ids: Iterable<string>) => [...ids].map(enc).join(',');
 
-export type Activity = { molecule_chembl_id: string; target_chembl_id: string; target_pref_name: string | null; target_organism: string | null; pchembl_value: string | null };
-export type SimilarTarget = { id: string; name: string; organism: string; compounds: number; best: number };
+/** A molecule the search found: its own id, its parent (salt-free, stereo-specific) id, and the Tanimoto similarity to the query (0..1). */
+export type Hit = { id: string; parent: string; sim: number };
+export type Activity = { molecule_chembl_id: string; target_chembl_id: string; target_organism: string | null; pchembl_value: string | null };
+export type TargetInfo = {
+  id: string; name: string; organism: string;
+  gene: string;       // gene symbol, "" if ChEMBL has none
+  uniprot: string;    // accession, "" if none
+  classAcc: string;   // same as uniprot; key used for the class lookup
+};
+export type ClassNode = { id: number; parent: number | null; level: number; name: string };
 
-/** Group activity records by target: distinct compounds with evidence, best pChEMBL. Sorted by compounds, then best pChEMBL, then name. */
-export function groupActivities(acts: Activity[], keep?: ReadonlySet<string>): SimilarTarget[] {
-  const by = new Map<string, { name: string; organism: string; mols: Set<string>; best: number }>();
-  for (const a of acts) {
-    if (keep && !keep.has(a.target_chembl_id)) continue;
-    const p = a.pchembl_value == null ? NaN : parseFloat(a.pchembl_value);
-    if (!Number.isFinite(p)) continue;
-    let t = by.get(a.target_chembl_id);
-    if (!t) by.set(a.target_chembl_id, (t = { name: a.target_pref_name ?? a.target_chembl_id, organism: a.target_organism ?? '', mols: new Set(), best: p }));
-    t.mols.add(a.molecule_chembl_id);
-    if (p > t.best) t.best = p;
-  }
-  return [...by].map(([id, t]) => ({ id, name: t.name, organism: t.organism, compounds: t.mols.size, best: t.best }))
-    .sort((a, b) => b.compounds - a.compounds || b.best - a.best || a.name.localeCompare(b.name));
+type Sig = { signal?: AbortSignal };
+type MolHier = { molecule_chembl_id: string; molecule_hierarchy: { parent_chembl_id: string } | null };
+const parentOf = (m: MolHier) => m.molecule_hierarchy?.parent_chembl_id ?? m.molecule_chembl_id;
+
+/** First block of a standard InChIKey: the connectivity skeleton, shared by stereoisomers, salts and solvates. */
+export const skeletonOf = (inchiKey: string) => inchiKey.slice(0, 14);
+
+/**
+ * Every ChEMBL molecule with the same skeleton as the query (any stereochemistry, salt form or label). Empty = not in ChEMBL.
+ * `molecule?molecule_structures__standard_inchi_key__startswith=` is supported by the service (verified with ibuprofen: 6 forms).
+ */
+export async function findFamily(inchiKey: string, { signal }: Sig = {}): Promise<Hit[]> {
+  const r = await fetchCached<{ molecules: MolHier[] }>(
+    `${API}/molecule.json?molecule_structures__standard_inchi_key__startswith=${skeletonOf(inchiKey)}&only=molecule_chembl_id,molecule_hierarchy&limit=100`,
+    { ttlDays: TTL, signal });
+  return r.molecules.map((m) => ({ id: m.molecule_chembl_id, parent: parentOf(m), sim: 1 }));
 }
 
-export type SimilarResult = { compounds: string[]; targets: SimilarTarget[] };
+/** ChEMBL's own similarity search (`similarity/{smiles}/{percent}`), best first. `similarity` comes back as a percentage string. */
+export async function similaritySearch(smiles: string, percent: number, { signal, timeoutMs = 40_000 }: Sig & { timeoutMs?: number } = {}): Promise<Hit[]> {
+  const r = await fetchCached<{ molecules: (MolHier & { similarity: string })[] }>(
+    `${API}/similarity/${enc(smiles)}/${percent}.json?limit=200&only=molecule_chembl_id,similarity,molecule_hierarchy`,
+    { ttlDays: TTL, signal, timeoutMs }); // a molecule ChEMBL has not seen before can take 30 s
+  return r.molecules.map((m) => ({ id: m.molecule_chembl_id, parent: parentOf(m), sim: parseFloat(m.similarity) / 100 }))
+    .filter((h) => Number.isFinite(h.sim)).sort((a, b) => b.sim - a.sim);
+}
 
-export async function findSimilarTargets(smiles: string, signal?: AbortSignal): Promise<SimilarResult> {
-  const sim = await fetchCached<{ molecules: { molecule_chembl_id: string }[] }>(
-    `${API}/similarity/${encodeURIComponent(smiles)}/70.json?limit=5`, { ttlDays: TTL, signal });
-  const compounds = sim.molecules.slice(0, 5).map((m) => m.molecule_chembl_id);
-  if (!compounds.length) return { compounds, targets: [] };
+/** ChEMBL ids (and parents) for molecules known by InChIKey: the fallback path maps PubChem hits through this. */
+export async function moleculesByKeys(keys: string[], { signal }: Sig = {}): Promise<{ key: string; id: string; parent: string }[]> {
+  if (!keys.length) return [];
+  const r = await fetchCached<{ molecules: (MolHier & { molecule_structures: { standard_inchi_key: string } | null })[] }>(
+    `${API}/molecule.json?molecule_structures__standard_inchi_key__in=${quote(keys)}&only=molecule_chembl_id,molecule_hierarchy,molecule_structures__standard_inchi_key&limit=1000`,
+    { ttlDays: TTL, signal });
+  return r.molecules.filter((m) => m.molecule_structures?.standard_inchi_key)
+    .map((m) => ({ key: m.molecule_structures!.standard_inchi_key, id: m.molecule_chembl_id, parent: parentOf(m) }));
+}
 
-  const act = await fetchCached<{ activities: Activity[] }>(
-    `${API}/activity.json?molecule_chembl_id__in=${compounds.join(',')}&pchembl_value__gte=6&target_type=SINGLE%20PROTEIN`
-    + '&only=target_chembl_id,target_pref_name,target_organism,pchembl_value,molecule_chembl_id&limit=200', { ttlDays: TTL, signal });
+const ACT_PAGE = 1000;
 
-  // The activity endpoint silently ignores target_type (cell lines and "NON-PROTEIN TARGET" come back), so ask the target endpoint which ids are single proteins.
-  const ids = [...new Set(act.activities.map((a) => a.target_chembl_id))];
-  if (!ids.length) return { compounds, targets: [] };
-  const tg = await fetchCached<{ targets: { target_chembl_id: string }[] }>(
-    `${API}/target.json?target_chembl_id__in=${ids.join(',')}&target_type=SINGLE%20PROTEIN&only=target_chembl_id&limit=1000`, { ttlDays: TTL, signal });
-  const keep = new Set(tg.targets.map((t) => t.target_chembl_id));
-  return { compounds, targets: groupActivities(act.activities, keep) };
+/**
+ * Potent (pChEMBL >= 6) measured activities of these molecules; at most `pages` pages of 1000 records. (No `order_by`: it made the service 2-10x slower.)
+ * The activity endpoint ignores `target_type`, so non-protein targets are removed later (see fetchTargetInfo).
+ */
+export async function fetchActivities(ids: string[], pages: number, { signal }: Sig = {}): Promise<Activity[]> {
+  const out: Activity[] = [];
+  if (!ids.length) return out;
+  let url: string | null = `${API}/activity.json?molecule_chembl_id__in=${quote(ids)}&pchembl_value__gte=6`
+    + `&only=molecule_chembl_id,target_chembl_id,target_organism,pchembl_value&limit=${ACT_PAGE}`;
+  for (let p = 0; p < pages && url; p++) {
+    const r: { activities: Activity[]; page_meta: { next: string | null } } = await fetchCached(url, { ttlDays: TTL, signal });
+    out.push(...r.activities);
+    url = r.page_meta.next ? `https://www.ebi.ac.uk${r.page_meta.next}` : null;
+  }
+  return out;
+}
+
+type RawTarget = {
+  target_chembl_id: string; pref_name: string; organism: string | null;
+  target_components: { accession: string; target_component_synonyms: { component_synonym: string; syn_type: string }[] }[];
+};
+
+/** Details of single-protein targets (non-protein targets, cell lines and complexes are silently dropped). */
+export async function fetchTargetInfo(ids: string[], { signal }: Sig = {}): Promise<TargetInfo[]> {
+  if (!ids.length) return [];
+  const r = await fetchCached<{ targets: RawTarget[] }>(
+    `${API}/target.json?target_chembl_id__in=${quote(ids)}&target_type=SINGLE%20PROTEIN&limit=1000`
+    + '&only=target_chembl_id,pref_name,organism,target_components', { ttlDays: 30, signal });
+  return r.targets.map((t) => {
+    const c = t.target_components[0];
+    const gene = c?.target_component_synonyms.find((s) => s.syn_type === 'GENE_SYMBOL')?.component_synonym ?? '';
+    return { id: t.target_chembl_id, name: t.pref_name, organism: t.organism ?? '', gene, uniprot: c?.accession ?? '', classAcc: c?.accession ?? '' };
+  });
+}
+
+/** UniProt accession → ChEMBL protein-class id (the leaf class of that protein). */
+export async function fetchClassIds(accessions: string[], { signal }: Sig = {}): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  if (!accessions.length) return out;
+  const r = await fetchCached<{ target_components: { accession: string; protein_classifications: { protein_classification_id: number }[] }[] }>(
+    `${API}/target_component.json?accession__in=${quote(accessions)}&only=accession,protein_classifications&limit=1000`, { ttlDays: 30, signal });
+  for (const c of r.target_components) if (c.protein_classifications[0]) out.set(c.accession, c.protein_classifications[0].protein_classification_id);
+  return out;
+}
+
+/** The whole ChEMBL protein-class tree (905 nodes, ~120 kB, cached for 30 days). */
+export async function fetchClassTree({ signal }: Sig = {}): Promise<Map<number, ClassNode>> {
+  const r = await fetchCached<{ protein_classifications: { protein_class_id: number; parent_id: number | null; class_level: number; pref_name: string }[] }>(
+    `${API}/protein_classification.json?limit=1000&only=protein_class_id,parent_id,class_level,pref_name`, { ttlDays: 30, signal });
+  return new Map(r.protein_classifications.map((n) => [n.protein_class_id, { id: n.protein_class_id, parent: n.parent_id, level: n.class_level, name: n.pref_name }]));
+}
+
+/** SMILES for the given molecule ids (the "nearest known active" of each target). */
+export async function fetchSmiles(ids: string[], { signal }: Sig = {}): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!ids.length) return out;
+  const r = await fetchCached<{ molecules: { molecule_chembl_id: string; molecule_structures: { canonical_smiles: string } | null }[] }>(
+    `${API}/molecule.json?molecule_chembl_id__in=${quote(ids)}&only=molecule_chembl_id,molecule_structures&limit=1000`, { ttlDays: 30, signal });
+  for (const m of r.molecules) if (m.molecule_structures?.canonical_smiles) out.set(m.molecule_chembl_id, m.molecule_structures.canonical_smiles);
+  return out;
 }

@@ -8,7 +8,7 @@ Kimya is a free, browser-based chemical structure editor and analysis workspace 
 - **RDKit Validation & Properties**: Live valence checking, R/S and E/Z stereo descriptors, 2D coordinate cleanup (F9), molecular formula, molecular weight, monoisotopic mass, elemental composition, cLogP, TPSA, HBD/HBA, rotatable bonds, Lipinski Rule of 5, SMILES, InChI, and InChIKey.
 - **3D Molecular Viewer**: In-browser 3D conformer generation and MMFF94s force-field optimization in a Web Worker, interactive Balls and Sticks and Spacefill modes, atom colour schemes (CPK, Jmol, Rasmol, Monochrome, per-atom overrides), and bidirectional 2D/3D atom picking.
 - **ADME & Drug-Likeness**: Local evaluation of Lipinski, Ghose, Veber, and Egan rules, PAINS (480 SMARTS) and Brenk (102 SMARTS) structural alerts with canvas highlighting, and an interactive BOILED-Egg plot (GI absorption and BBB permeation).
-- **Target Lookup & Prediction**: Online ChEMBL similarity and bioactivity lookup for known single-protein targets, plus an offline experimental ChEMBL multitask neural network running via WebAssembly.
+- **Target Prediction**: SwissTargetPrediction-style, from public data only: finds similar compounds in ChEMBL (PubChem as a fallback), reads their measured activities, and ranks protein targets with UniProt and ChEMBL links, target class and a similarity-evidence bar. Species filter, class breakdown, CSV export. Validated on approved drugs (see the panel footer).
 - **Protein Viewer**: RCSB PDB search and interactive 3D protein visualization with cartoon, molecular surface, co-crystal ligand, and 5 Å binding-site residue views.
 - **Import, Export & Local Storage**: Open and export MOL (V2000), SDF, SMILES, SVG, and PNG; automatic local saving in IndexedDB; interactive onboarding tutorial in English and Arabic.
 
@@ -31,8 +31,6 @@ npm run check
 - **OpenChemLib (`openchemlib`)** — BSD-3-Clause
 - **Three.js (`three`)** — MIT
 - **Mol\* (`molstar`)** — MIT
-- **ONNX Runtime Web (`onnxruntime-web`)** — MIT
-- **ChEMBL Multitask Target Prediction Model** — MIT
 - **RDKit PAINS & Brenk SMARTS Alert Filters** — BSD-3-Clause
 - **IBM Plex Sans & IBM Plex Sans Arabic (`@fontsource/ibm-plex-sans*`)** — SIL Open Font License 1.1 (OFL-1.1)
 - **Lucide Icons (`lucide-react`)** — ISC
@@ -42,7 +40,8 @@ npm run check
 ## Data Attributions
 
 - **RCSB Protein Data Bank (RCSB PDB)** — Protein structure metadata and BinaryCIF coordinate files accessed via RCSB PDB Search and Data APIs (https://www.rcsb.org).
-- **ChEMBL (EMBL-EBI)** — Compound similarity, bioactivity, and target data provided by the ChEMBL database at EMBL-EBI (https://www.ebi.ac.uk/chembl). ChEMBL data is licensed CC BY-SA 3.0; the bundled target names (`public/models/targets_37_names.json`) are derived from it.
+- **ChEMBL (EMBL-EBI)** — Compound similarity, bioactivity, and target data provided by the ChEMBL database at EMBL-EBI (https://www.ebi.ac.uk/chembl). ChEMBL data is licensed CC BY-SA 3.0.
+- **PubChem (NCBI)** — Fallback 2D similarity search and structure identifiers through PUG-REST (https://pubchem.ncbi.nlm.nih.gov); public-domain data. Target links go to UniProt (https://www.uniprot.org, CC BY 4.0).
 
 ## Licence
 

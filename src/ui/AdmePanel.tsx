@@ -1,89 +1,206 @@
-import { useState } from 'react';
-import type { Dispatch } from 'react';
-import { Check, ChevronDown, ChevronRight, X } from 'lucide-react';
+import { createContext, useContext, useEffect, useState } from 'react';
+import type { Dispatch, ReactNode } from 'react';
+import { ChevronDown, ChevronRight, Info as InfoIcon } from 'lucide-react';
 import type { Action, Adme, AdmeRule, AlertHit, Doc, RuleCheck } from '../types';
 import { analyzeAdme, largestFragment } from '../chem/adme';
+import { INFO } from '../chem/adme/sources';
 import { getRDKit } from '../chem/rdkit';
 import { BoiledEgg } from './BoiledEgg';
+import { AdmeRadar } from './AdmeRadar';
 
-const fmt = (n: number) => String(+n.toFixed(2));
+const neg = (s: string) => s.replace('-', '−');
+const fmt = (n: number, d = 2) => neg(n.toFixed(d));
+const num = (n: number) => neg(String(+n.toFixed(2)));
+/** 9.09e-02 style, two-digit exponent as on SwissADME. */
+const sci = (x: number) => x.toExponential(2).replace(/e([+-])(\d)$/, 'e$10$2');
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const MUTED_REASON = '(SwissADME-only model)';
 
 /** "WLOGP 1.31 ≤ 5" when it holds; "WLOGP 6.20 > 5" or "MW 120 outside 160–480" when it doesn't. */
 function checkText(c: RuleCheck): string {
-  const v = fmt(c.value);
+  const v = num(c.value);
   if (c.limit.startsWith('≤')) return `${c.name} ${v} ${c.pass ? '≤' : '>'} ${c.limit.slice(2)}`;
+  if (c.limit.startsWith('≥')) return `${c.name} ${v} ${c.pass ? '≥' : '<'} ${c.limit.slice(2)}`;
   return `${c.name} ${v} ${c.pass ? 'within' : 'outside'} ${c.limit}`;
 }
+/** "MW>500" / "MW<160" for a failed check, as SwissADME lists violations. */
+function violationText(c: RuleCheck): string {
+  const lim = c.limit.replace(/^[≤≥] /, '');
+  if (c.limit.startsWith('≤')) return `${c.name}>${lim}`;
+  if (c.limit.startsWith('≥')) return `${c.name}<${lim}`;
+  const [lo, hi] = lim.split('–');
+  return c.value < parseFloat(lo) ? `${c.name}<${lo}` : `${c.name}>${hi}`;
+}
+const ruleText = (r: AdmeRule) => (r.pass && r.violations === 0 ? 'Yes; 0 violation' : `${r.pass ? 'Yes' : 'No'}; ${plural(r.violations, 'violation')}: ${r.checks.filter((c) => !c.pass).map(violationText).join(', ')}`);
 
-function RuleChip({ rule, open, toggle }: { rule: AdmeRule; open: boolean; toggle: () => void }) {
-  const Icon = rule.pass ? Check : X;
+/** C13H18O2 with subscript counts. */
+const Formula = ({ f }: { f: string }) => <bdi>{f.split(/(\d+)/).map((p, i) => (i % 2 ? <sub key={i}>{p}</sub> : p))}</bdi>;
+
+const OpenInfo = createContext<{ open: string | null; toggle: (id: string) => void }>({ open: null, toggle: () => {} });
+
+/** A label / value line with an info button; the popover opens under the line and shows what the value is and where it comes from. */
+function Row({ id, label, info = id, children, muted, extra }: { id: string; label: string; info?: string; children: ReactNode; muted?: boolean; extra?: ReactNode }) {
+  const { open, toggle } = useContext(OpenInfo);
+  const text = INFO[info];
+  const isOpen = open === id;
   return (
-    <div className="rule">
-      <button type="button" className={'rule-chip' + (rule.pass ? '' : ' fail')} aria-expanded={open} onClick={toggle}>
-        <Icon size={14} aria-hidden />
-        <span className="rule-name">{rule.name}</span>
-        <span className="rule-state">{rule.pass ? 'Pass' : 'Fail'}</span>
-        {open ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
-      </button>
-      {open && (
-        <div className="rule-detail">
-          <p>{rule.why}</p>
-          <ul className="num">
-            {rule.checks.map((c) => <li key={c.name} className={c.pass ? undefined : 'bad'}>{checkText(c)}</li>)}
-          </ul>
-          {rule.id === 'lipinski' && <p className="muted">SwissADME applies the logP limit to MLOGP, which can't be computed here, so WLOGP is used instead.</p>}
+    <div className={'arow' + (isOpen ? ' open' : '')}>
+      <div className="alab">
+        <span>{label}</span>
+        {text && (
+          <button type="button" className="info-btn" aria-label={`About ${label}`} aria-expanded={isOpen} onClick={() => toggle(id)}>
+            <InfoIcon size={14} aria-hidden />
+          </button>
+        )}
+      </div>
+      <div className={'aval num' + (muted ? ' muted' : '')}>{children}</div>
+      {isOpen && text && (
+        <div className="apop" role="note">
+          <p>{text.what}</p>
+          {extra}
+          <p className="cite">{text.cite}</p>
         </div>
       )}
     </div>
+  );
+}
+/** A value that cannot be computed here: an em dash with the reason, never a number. */
+const Dash = ({ why = MUTED_REASON }: { why?: string }) => <><span role="img" aria-label="not available">—</span> <span className="why">{why}</span></>;
+
+function Group({ title, children, defaultOpen = true }: { title: string; children: ReactNode; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <section className="agrp">
+      <h3><button type="button" className="agrp-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}{title}
+      </button></h3>
+      {open && <div className="agrp-body">{children}</div>}
+    </section>
+  );
+}
+
+function Solu({ prefix, name, s, infoKey }: { prefix: string; name: string; s: Adme['esol']; infoKey: string }) {
+  return (
+    <>
+      <Row id={`${prefix}-s`} label={`Log S (${name})`} info={infoKey}>{fmt(s.logS)}</Row>
+      <Row id={`${prefix}-m`} label="Solubility" info="solclass"><div>{sci(s.mgml)} mg/mL</div><div>{sci(s.mol)} mol/L</div></Row>
+      <Row id={`${prefix}-c`} label="Class" info="solclass">{s.cls}</Row>
+    </>
+  );
+}
+
+function AlertList({ set, hits, picked, stale, pick }: { set: AlertHit['set']; hits: { a: AlertHit; i: number }[]; picked: number | null; stale: boolean; pick: (a: AlertHit, i: number) => void }) {
+  const mine = hits.filter((h) => h.a.set === set);
+  if (!mine.length) return null;
+  return (
+    <ul className="alerts">
+      {mine.map(({ a, i }) => (
+        <li key={`${a.set}:${a.name}`}>
+          <button type="button" className="alert-row" aria-pressed={picked === i} disabled={stale} onClick={() => pick(a, i)} title="Highlight the matching atoms on the canvas">
+            <span className="alert-set">{a.set}</span>
+            <span className="alert-name">{a.name}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
 function Results({ adme, stale, dispatch, doc }: { adme: Adme; stale: boolean; dispatch: Dispatch<Action>; doc: Doc }) {
   const [open, setOpen] = useState<string | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
-  const pains = adme.alerts.filter((a) => a.set === 'PAINS').length;
+  const toggle = (id: string) => setOpen((o) => (o === id ? null : id));
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => { if (!(e.target as Element).closest('.info-btn, .apop')) setOpen(null); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(null); } };
+    document.addEventListener('pointerdown', away);
+    document.addEventListener('keydown', esc, true);
+    return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', esc, true); };
+  }, [open]);
+
   const pick = (a: AlertHit, i: number) => {
     const have = new Set(doc.atoms.map((x) => x.id));
     setPicked(i);
     dispatch({ type: 'select', selection: { atoms: a.atoms.filter((id) => have.has(id)), bonds: [] } });
   };
+  const hits = adme.alerts.map((a, i) => ({ a, i }));
+  const nPains = adme.alerts.filter((a) => a.set === 'PAINS').length;
+  const nBrenk = adme.alerts.length - nPains;
+
   return (
-    <div className={'adme-results' + (stale ? ' stale' : '')}>
-      <section className="prop-sec">
-        <h3>Drug-likeness rules</h3>
-        <div className="rules">
-          {adme.rules.map((r) => <RuleChip key={r.id} rule={r} open={open === r.id} toggle={() => setOpen(open === r.id ? null : r.id)} />)}
+    <OpenInfo.Provider value={{ open, toggle }}>
+      <div className={'adme-results' + (stale ? ' stale' : '')}>
+        <div className="adme-cols">
+          <Group title="Bioavailability radar">
+            <AdmeRadar axes={adme.radar} />
+            <p className="props-note">Grey ring = optimal zone for oral bioavailability. <button type="button" className="link-btn" onClick={() => toggle('radar')} aria-expanded={open === 'radar'}>How to read it</button></p>
+            {open === 'radar' && <div className="apop inline" role="note"><p>{INFO.radar.what}</p><p className="cite">{INFO.radar.cite}</p></div>}
+          </Group>
+
+          <Group title="Physicochemical properties">
+            <Row id="formula" label="Formula"><Formula f={adme.formula} /></Row>
+            <Row id="mw" label="Molecular weight">{fmt(adme.mw)} g/mol</Row>
+            <Row id="heavy" label="Heavy atoms">{adme.heavy}</Row>
+            <Row id="arom" label="Arom. heavy atoms">{adme.aromHeavy}</Row>
+            <Row id="fsp3" label="Fraction Csp3">{fmt(adme.fsp3)}</Row>
+            <Row id="rotb" label="Rotatable bonds">{adme.rotb}</Row>
+            <Row id="hba" label="H-bond acceptors">{adme.hba}</Row>
+            <Row id="hbd" label="H-bond donors">{adme.hbd}</Row>
+            <Row id="mr" label="Molar refractivity">{fmt(adme.mr)}</Row>
+            <Row id="tpsa" label="TPSA">{fmt(adme.tpsa)} Å²</Row>
+          </Group>
+
+          <Group title="Lipophilicity">
+            <Row id="ilogp" label="iLOGP" muted><Dash /></Row>
+            <Row id="xlogp3" label="XLOGP3" muted><Dash /></Row>
+            <Row id="wlogp" label="WLOGP">{fmt(adme.wlogp)}</Row>
+            <Row id="mlogp" label="MLOGP">{fmt(adme.mlogp)}</Row>
+            <Row id="silicoslogp" label="SILICOS-IT" muted><Dash /></Row>
+            <Row id="consensus" label="Consensus log P">{fmt(adme.consensus)}</Row>
+          </Group>
+
+          <Group title="Water solubility">
+            <Solu prefix="esol" name="ESOL" s={adme.esol} infoKey="esol" />
+            <Solu prefix="ali" name="Ali" s={adme.ali} infoKey="ali" />
+            <Row id="silicossol" label="Log S (SILICOS-IT)" muted><Dash /></Row>
+          </Group>
+
+          <Group title="Pharmacokinetics">
+            <Row id="gi" label="GI absorption">{adme.egg.gi ? 'High' : 'Low'}</Row>
+            <Row id="bbb" label="BBB permeant">{adme.egg.bbb ? 'Yes' : 'No'}</Row>
+            <Row id="pgp" label="P-gp substrate" muted><Dash why="(SwissADME-only model; no free browser API)" /></Row>
+            <Row id="cyp" label="CYP inhibitors" muted><Dash why="1A2, 2C19, 2C9, 2D6, 3A4: SwissADME-only models" /></Row>
+            <Row id="kp" label="Log Kp (skin)">{fmt(adme.logKp)} cm/s</Row>
+            <div className="egg-wrap">
+              <BoiledEgg tpsa={adme.tpsa} wlogp={adme.wlogp} />
+              <p className="props-note num">BOILED-Egg: WLOGP {fmt(adme.wlogp)} · TPSA {adme.tpsa.toFixed(1)} Å². White = GI absorption, yolk = brain penetration.</p>
+            </div>
+          </Group>
+
+          <Group title="Druglikeness">
+            {adme.rules.map((r) => (
+              <Row key={r.id} id={r.id} label={r.name.replace(' (Ro5)', '')}
+                extra={<><p>{r.why}</p><ul className="num checks">{r.checks.map((c) => <li key={c.name} className={c.pass ? undefined : 'bad'}>{checkText(c)}</li>)}</ul></>}>
+                <span className={r.pass ? undefined : 'bad'}>{ruleText(r)}</span>
+              </Row>
+            ))}
+            <Row id="bioscore" label="Bioavailability score">{fmt(adme.bioscore)}</Row>
+          </Group>
+
+          <Group title="Medicinal chemistry">
+            <Row id="pains" label="PAINS">{plural(nPains, 'alert')}</Row>
+            <AlertList set="PAINS" hits={hits} picked={picked} stale={stale} pick={pick} />
+            <Row id="brenk" label="Brenk">{plural(nBrenk, 'alert')}</Row>
+            <AlertList set="Brenk" hits={hits} picked={picked} stale={stale} pick={pick} />
+            {adme.alerts.length > 0 && <p className="props-note">An alert means look closer, not discard.</p>}
+            <Row id="leadlike" label="Leadlikeness">{adme.leadlike.pass ? 'Yes; 0 violation' : `No; ${plural(adme.leadlike.violations.length, 'violation')}: ${adme.leadlike.violations.join(', ')}`}</Row>
+            <Row id="sa" label="Synthetic accessibility" muted><Dash why="(needs a fragment table the browser build lacks)" /></Row>
+          </Group>
         </div>
-      </section>
-      <section className="prop-sec">
-        <h3>Structural alerts{adme.alerts.length ? ` (${adme.alerts.length})` : ''}</h3>
-        {adme.alerts.length === 0 ? <p className="props-note">No alerts</p> : (
-          <>
-            <ul className="alerts">
-              {adme.alerts.map((a, i) => (
-                <li key={`${a.set}:${a.name}`}>
-                  <button type="button" className="alert-row" aria-pressed={picked === i} disabled={stale} onClick={() => pick(a, i)} title="Highlight the matching atoms on the canvas">
-                    <span className="alert-set">{a.set}</span>
-                    <span className="alert-name">{a.name}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <p className="props-note">{pains ? 'PAINS can show up as false positives in lab assays. ' : ''}An alert means look closer, not discard.</p>
-          </>
-        )}
-      </section>
-      <section className="prop-sec">
-        <h3>BOILED-Egg</h3>
-        <BoiledEgg tpsa={adme.tpsa} wlogp={adme.wlogp} />
-        <p className="props-note num">WLOGP (Wildman–Crippen) {fmt(adme.wlogp)} · TPSA {adme.tpsa.toFixed(1)} Å²</p>
-        <dl className="egg-read">
-          <div><dt>GI absorption:</dt><dd>{adme.egg.gi ? 'High' : 'Low'}</dd></div>
-          <div><dt>BBB permeant:</dt><dd>{adme.egg.bbb ? 'Yes' : 'No'}</dd></div>
-        </dl>
-        <p className="props-note">P-gp substrate prediction isn't available offline.</p>
-      </section>
-    </div>
+        <p className="props-note">Where SwissADME uses XLOGP3, this panel uses the consensus logP ({fmt(adme.consensus)}): solubility, skin permeation, Muegge, leadlikeness and the radar can differ a little.</p>
+      </div>
+    </OpenInfo.Provider>
   );
 }
 
@@ -119,7 +236,7 @@ export function AdmePanel({ doc, dispatch }: { doc: Doc; dispatch: Dispatch<Acti
       {res && !res.adme && <p className="props-error">This structure can't be analyzed. Check it for valence errors.</p>}
       {res?.adme && frags > 1 && <p className="props-note">Analyzing the largest structure (1 of {frags})</p>}
       {res?.adme && <Results key={res.adme.smiles} adme={res.adme} stale={stale} dispatch={dispatch} doc={doc} />}
-      <p className="adme-caption">Computed in your browser with RDKit. Rule-of-thumb filters, not verdicts.</p>
+      <p className="adme-caption">Computed in your browser with RDKit from published formulas. Rule-of-thumb filters, not verdicts.</p>
     </div>
   );
 }

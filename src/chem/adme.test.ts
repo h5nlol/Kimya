@@ -34,8 +34,9 @@ describe('BOILED-Egg ellipses', () => {
 describe('analyzeAdme', () => {
   it('aspirin passes all four rules and is in the egg white', async () => {
     const { adme } = await run('CC(=O)Oc1ccccc1C(=O)O');
-    expect(adme.rules.map((r) => r.id)).toEqual(['lipinski', 'ghose', 'veber', 'egan']);
-    expect(adme.rules.every((r) => r.pass)).toBe(true);
+    expect(adme.rules.map((r) => r.id)).toEqual(['lipinski', 'ghose', 'veber', 'egan', 'muegge']);
+    expect(adme.rules.filter((r) => r.id !== 'muegge').every((r) => r.pass)).toBe(true);
+    expect(adme.rules[4].checks.filter((c) => !c.pass).map((c) => c.name)).toEqual(['MW']); // Muegge: MW 180 < 200, as on SwissADME
     expect(adme.tpsa).toBeCloseTo(63.6, 1);
     expect(adme.wlogp).toBeCloseTo(1.31, 2);
     expect(adme.egg.gi).toBe(true);

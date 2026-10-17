@@ -1,55 +1,461 @@
 {
- "date": "2026-10-16",
- "drugs": 85,
- "reference": 500,
- "chanceTop10": 0.013,
- "strategy": "logit z-score",
- "top1": 0.12941176470588237,
- "top5": 0.24705882352941178,
- "top10": 0.36470588235294116,
- "medianRank": 31,
- "table": {
-  "raw probability": {
-   "top1": 0.03529411764705882,
-   "top5": 0.08235294117647059,
-   "top10": 0.11764705882352941,
-   "medianRank": 86
+ "date": "2026-10-17",
+ "species": "Homo sapiens",
+ "drugs": 87,
+ "failed": [],
+ "withOwnData": {
+  "top1": 0.8275862068965517,
+  "top5": 0.9885057471264368,
+  "top10": 1,
+  "medianRank": 1
+ },
+ "leaveOneOut": {
+  "top1": 0.8390804597701149,
+  "top5": 0.896551724137931,
+  "top10": 0.9195402298850575,
+  "medianRank": 1
+ },
+ "leaveOneOutMaxSim": {
+  "top1": 0.8160919540229885,
+  "top5": 0.896551724137931,
+  "top10": 0.9195402298850575,
+  "medianRank": 1
+ },
+ "perDrug": {
+  "imatinib": {
+   "noisy-or, with own data": 4,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
   },
-  "lift (p / mean)": {
-   "top1": 0.03529411764705882,
-   "top5": 0.10588235294117647,
-   "top10": 0.16470588235294117,
-   "medianRank": 51
+  "nilotinib": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
   },
-  "difference (p - mean)": {
-   "top1": 0.047058823529411764,
-   "top5": 0.2235294117647059,
-   "top10": 0.29411764705882354,
-   "medianRank": 41
+  "gefitinib": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
   },
-  "z-score ((p - mean) / std)": {
-   "top1": 0.058823529411764705,
-   "top5": 0.16470588235294117,
-   "top10": 0.29411764705882354,
-   "medianRank": 33
+  "erlotinib": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
   },
-  "logit z-score": {
-   "top1": 0.12941176470588237,
-   "top5": 0.24705882352941178,
-   "top10": 0.36470588235294116,
-   "medianRank": 31
+  "afatinib": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
   },
-  "percentile (exact reference)": {
-   "top1": 0.047058823529411764,
-   "top5": 0.25882352941176473,
-   "top10": 0.3764705882352941,
-   "medianRank": 26
+  "osimertinib": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
   },
-  "percentile (21 stored quantiles)": {
-   "top1": 0.058823529411764705,
-   "top5": 0.2235294117647059,
-   "top10": 0.3411764705882353,
-   "medianRank": 26
+  "lapatinib": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "vemurafenib": {
+   "noisy-or, with own data": 2,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "dabrafenib": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "ibrutinib": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "ruxolitinib": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 3
+  },
+  "baricitinib": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "crizotinib": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "celecoxib": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "rofecoxib": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "etoricoxib": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "haloperidol": {
+   "noisy-or, with own data": 10,
+   "noisy-or, leave-one-out": 7,
+   "max-sim, leave-one-out": 7
+  },
+  "risperidone": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "aripiprazole": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "sulpiride": {
+   "noisy-or, with own data": 4,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "metoclopramide": {
+   "noisy-or, with own data": 3,
+   "noisy-or, leave-one-out": null,
+   "max-sim, leave-one-out": null
+  },
+  "domperidone": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "sildenafil": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "tadalafil": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "vardenafil": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "propranolol": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "atenolol": {
+   "noisy-or, with own data": 2,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "metoprolol": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "formoterol": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "tamoxifen": {
+   "noisy-or, with own data": 2,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "raloxifene": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "bicalutamide": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "enzalutamide": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "dexamethasone": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 2,
+   "max-sim, leave-one-out": 1
+  },
+  "spironolactone": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": null,
+   "max-sim, leave-one-out": null
+  },
+  "anastrozole": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "letrozole": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "exemestane": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "fluoxetine": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "sertraline": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "citalopram": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "paroxetine": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "methylphenidate": {
+   "noisy-or, with own data": 2,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "atomoxetine": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 2,
+   "max-sim, leave-one-out": 2
+  },
+  "reboxetine": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "donepezil": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "galantamine": {
+   "noisy-or, with own data": 2,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "selegiline": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "moclobemide": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": null,
+   "max-sim, leave-one-out": null
+  },
+  "captopril": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 2
+  },
+  "losartan": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "candesartan": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "cetirizine": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 9,
+   "max-sim, leave-one-out": 9
+  },
+  "loratadine": {
+   "noisy-or, with own data": 2,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "famotidine": {
+   "noisy-or, with own data": 3,
+   "noisy-or, leave-one-out": null,
+   "max-sim, leave-one-out": null
+  },
+  "ranitidine": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": null,
+   "max-sim, leave-one-out": null
+  },
+  "sitagliptin": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "morphine": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "fentanyl": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "buprenorphine": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "rimonabant": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "ondansetron": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": null,
+   "max-sim, leave-one-out": null
+  },
+  "sumatriptan": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 2,
+   "max-sim, leave-one-out": 2
+  },
+  "buspirone": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "tiotropium": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "ipratropium": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 2,
+   "max-sim, leave-one-out": 4
+  },
+  "acetazolamide": {
+   "noisy-or, with own data": 4,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "dorzolamide": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "allopurinol": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "febuxostat": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "methotrexate": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "ticagrelor": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "rivaroxaban": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "apixaban": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "dabigatran": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 2
+  },
+  "rosiglitazone": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "pioglitazone": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "fenofibrate": {
+   "noisy-or, with own data": 3,
+   "noisy-or, leave-one-out": null,
+   "max-sim, leave-one-out": null
+  },
+  "dapagliflozin": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "empagliflozin": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "maraviroc": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "plerixafor": {
+   "noisy-or, with own data": 2,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "aprepitant": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "sunitinib": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 3,
+   "max-sim, leave-one-out": 3
+  },
+  "sorafenib": {
+   "noisy-or, with own data": 3,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "mifepristone": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
+  },
+  "vorinostat": {
+   "noisy-or, with own data": 1,
+   "noisy-or, leave-one-out": 1,
+   "max-sim, leave-one-out": 1
   }
  }
 }

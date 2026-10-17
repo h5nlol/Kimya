@@ -131,14 +131,25 @@ export type SavedDoc = { id: string; name: string; doc: Doc; updatedAt: number }
 export type ColorScheme = 'cpk' | 'jmol' | 'rasmol' | 'mono';
 export type Settings = { atomColors: ColorScheme; penColor: string /* #rrggbb or 'var(--bond)' (theme ink) */; penWidth: number /* px at 100% zoom */ };
 
-/** ADME tab (src/chem/adme.ts). WLOGP = RDKit CrippenClogP (Wildman–Crippen). */
+/** ADME tab (src/chem/adme.ts, src/chem/adme/*). WLOGP = RDKit CrippenClogP (Wildman–Crippen). Formulas and sources: research/adme-v2.md. */
 export type RuleCheck = { name: string; value: number; limit: string; pass: boolean };
-export type AdmeRule = { id: 'lipinski' | 'ghose' | 'veber' | 'egan'; name: string; pass: boolean; checks: RuleCheck[]; why: string };
+export type AdmeRule = { id: 'lipinski' | 'ghose' | 'veber' | 'egan' | 'muegge'; name: string; pass: boolean; checks: RuleCheck[]; why: string; violations: number };
 export type AlertHit = { set: 'PAINS' | 'Brenk'; name: string; atoms: number[] /* Doc atom ids */ };
+export type SolClass = 'Insoluble' | 'Poorly soluble' | 'Moderately soluble' | 'Soluble' | 'Very soluble' | 'Highly soluble';
+export type Solubility = { logS: number; mgml: number; mol: number; cls: SolClass };
+/** One axis of the bioavailability radar. r = radius 0..1 of the value; the optimal zone is the ring between rLo and rHi. */
+export type RadarAxis = { id: 'LIPO' | 'SIZE' | 'POLAR' | 'INSOLU' | 'INSATU' | 'FLEX'; value: number; text: string; zone: string; ok: boolean; r: number };
 export type Adme = {
   smiles: string;
   wlogp: number; tpsa: number; mr: number;
   rules: AdmeRule[];
   alerts: AlertHit[];
   egg: { gi: boolean; bbb: boolean };   // inside HIA white / BBB yolk ellipse
+  formula: string; mw: number; heavy: number; aromHeavy: number; fsp3: number; rotb: number; hba: number; hbd: number;
+  mlogp: number; consensus: number;     // Moriguchi; mean of WLOGP and MLOGP (the two methods computed here)
+  esol: Solubility; ali: Solubility;    // both use the consensus logP
+  logKp: number;                        // Potts–Guy, cm/s
+  bioscore: number;                     // Abbott / Martin 2005: 0.11 | 0.17 | 0.55 | 0.56 | 0.85
+  leadlike: { pass: boolean; violations: string[] };
+  radar: RadarAxis[];
 };

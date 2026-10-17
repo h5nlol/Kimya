@@ -6,6 +6,7 @@ import { Check, Copy, X } from 'lucide-react';
 import type { Action, Analysis, AppState, Doc, MolProps } from '../types';
 import { AdmePanel } from './AdmePanel';
 import { TargetsPanel } from './TargetsPanel';
+import { insertFromText } from './structure';
 
 export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
@@ -188,7 +189,7 @@ export function PanelTabs({ state, analysis, dispatch, trailing }: { state: AppS
         <AdmePanel doc={doc} dispatch={dispatch} />
       </div>
       <div id="ppanel-targets" role="tabpanel" aria-labelledby="ptab-targets" className="ppanel" hidden={tab !== 'targets'}>
-        <TargetsPanel doc={doc} />
+        <TargetsPanel doc={doc} onInsertSmiles={(smiles) => insertFromText(() => state, dispatch, smiles)} />
       </div>
     </>
   );

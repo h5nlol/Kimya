@@ -1,10 +1,12 @@
 // ADME tab: drug-likeness rules, PAINS/Brenk structural alerts, BOILED-Egg. All local (RDKit), never calls SwissADME.
-// WLOGP = RDKit CrippenClogP (same Wildman-Crippen method). Facts and sources: research/adme.md.
+// WLOGP = RDKit CrippenClogP (same Wildman-Crippen method). Facts and sources: research/adme.md, research/adme-v2.md (formulas).
 import type { AdmeRule, Adme, AlertHit, Doc, RuleCheck } from '../types';
 import { rdkitSync } from './rdkit';
 import type { MainModule, Mol } from './rdkit';
 import { docToMolblock } from './molfile';
 import { subDoc } from './model';
+import { aliLogS, bioavailabilityScore, esolLogS, leadlike, potts, radarAxes, solubility } from './adme/formulas';
+import { matches, mlogp } from './adme/mlogp';
 import painsData from './alerts/pains.json';
 import brenkData from './alerts/brenk.json';
 
@@ -30,16 +32,19 @@ export function ellipseS(e: Ellipse, x: number, y: number): number {
 export const eggTest = (tpsa: number, wlogp: number) => ({ gi: ellipseS(HIA, tpsa, wlogp) <= 1, bbb: ellipseS(BBB, tpsa, wlogp) <= 1 });
 
 // --- Rules ---
-type Vals = { mw: number; wlogp: number; hbd: number; hba: number; mr: number; atoms: number; rotb: number; tpsa: number };
+type Vals = { mw: number; wlogp: number; mlogp: number; logp: number; hbd: number; hba: number; mr: number; atoms: number; rotb: number; tpsa: number; rings: number; carbons: number; hetero: number };
 const max = (name: string, value: number, limit: number): RuleCheck => ({ name, value, limit: `≤ ${limit}`, pass: value <= limit });
+const min = (name: string, value: number, limit: number): RuleCheck => ({ name, value, limit: `≥ ${limit}`, pass: value >= limit });
 const range = (name: string, value: number, lo: number, hi: number): RuleCheck => ({ name, value, limit: `${lo}–${hi}`, pass: value >= lo && value <= hi });
 const WLOGP = 'WLOGP';
 
 function rules(v: Vals): AdmeRule[] {
-  const mk = (id: AdmeRule['id'], name: string, checks: RuleCheck[], allowed: number, why: string): AdmeRule =>
-    ({ id, name, checks, why, pass: checks.filter((c) => !c.pass).length <= allowed });
+  const mk = (id: AdmeRule['id'], name: string, checks: RuleCheck[], allowed: number, why: string): AdmeRule => {
+    const violations = checks.filter((c) => !c.pass).length;
+    return { id, name, checks, why, violations, pass: violations <= allowed };
+  };
   return [
-    mk('lipinski', 'Lipinski (Ro5)', [max('MW', v.mw, 500), max(WLOGP, v.wlogp, 5), max('HBD', v.hbd, 5), max('HBA', v.hba, 10)], 1,
+    mk('lipinski', 'Lipinski (Ro5)', [max('MW', v.mw, 500), max('MLOGP', v.mlogp, 4.15), max('HBD', v.hbd, 5), max('HBA', v.hba, 10)], 1,
       'Drugs taken by mouth tend to be absorbed poorly when they are too heavy, too greasy or have too many hydrogen-bond donors and acceptors. One miss is allowed.'),
     mk('ghose', 'Ghose', [range('MW', v.mw, 160, 480), range(WLOGP, v.wlogp, -0.4, 5.6), range('MR', v.mr, 40, 130), range('Atoms', v.atoms, 20, 70)], 1,
       'The typical size and lipophilicity window of known drugs: not too small, not too big, not too greasy. One miss is allowed.'),
@@ -47,6 +52,9 @@ function rules(v: Vals): AdmeRule[] {
       'Floppy molecules (many rotatable bonds) with a large polar surface are poorly absorbed after oral dosing, whatever their weight.'),
     mk('egan', 'Egan', [max(WLOGP, v.wlogp, 5.88), max('TPSA', v.tpsa, 131.6)], 0,
       'A simple boundary on lipophilicity and polar surface area that separates well-absorbed from poorly-absorbed compounds in the gut.'),
+    mk('muegge', 'Muegge', [range('MW', v.mw, 200, 600), range('logP', v.logp, -2, 5), max('TPSA', v.tpsa, 150), max('Rings', v.rings, 7), min('Carbons', v.carbons, 5),
+      min('Heteroatoms', v.hetero, 2), max('Rotatable bonds', v.rotb, 15), max('HBA', v.hba, 10), max('HBD', v.hbd, 5)], 0,
+      'Screens out building blocks and clutter: a drug-like molecule has some size, a few heteroatoms, a modest polar surface and not too many rings or rotatable bonds.'),
   ];
 }
 
@@ -81,6 +89,26 @@ function matchAll(R: MainModule, mol: Mol, set: 'PAINS' | 'Brenk', data: AlertSe
     }
   }
   return out;
+}
+
+/** Hill-order formula of a doc's heavy atoms plus `h` hydrogens, with a charge suffix. */
+function formulaOf(doc: Doc, h: number): string {
+  const c = new Map<string, number>();
+  let q = 0;
+  for (const a of doc.atoms) { if (a.el !== 'H') c.set(a.el, (c.get(a.el) ?? 0) + 1); q += a.charge; }
+  if (h) c.set('H', h);
+  const rest = [...c.keys()].filter((e) => e !== 'C' && e !== 'H').sort();
+  const order = c.has('C') ? ['C', ...(c.has('H') ? ['H'] : []), ...rest] : [...c.keys()].sort();
+  const sign = q === 0 ? '' : (q > 0 ? '+' : '–') + (Math.abs(q) > 1 ? Math.abs(q) : '');
+  return order.map((e) => e + (c.get(e)! > 1 ? c.get(e) : '')).join('') + sign;
+}
+
+const ACIDS = ['[CX3](=O)[OX2H1,OX1-]', '[SX4](=O)(=O)[OX2H1,OX1-]', '[PX4](=O)[OX2H1,OX1-]', '[nH]1nnnc1', 'c1nn[nH]n1', 'C(=O)[NH]S(=O)(=O)'];
+const BASES = ['[NX3;!$(NC=[O,S,N]);!$(N-a);!$(N-[SX4]);!$(N-[#7,#8]);!$(N-C=C);!$(N-C#N)]([#6])', '[NX4+;!$([N+][O-])]', '[NX3;!$(NC=O)][CX3]=[NX2;!$(N-a)]'];
+/** Anion at pH 7.4 for the bioavailability score: more acidic groups (carboxylic, sulfonic, phosphonic, tetrazole, acylsulfonamide) than basic ones (amines, amidines). */
+function isAnion(R: MainModule, mol: Mol): boolean {
+  const count = (list: string[]) => list.reduce((s, q) => s + matches(R, mol, q).length, 0);
+  return count(ACIDS) > count(BASES);
 }
 
 const cache = new Map<string, Adme>();
@@ -125,10 +153,18 @@ export function analyzeAdme(full: Doc): Adme | null {
     if (hit) return hit;
 
     const d = JSON.parse(mol.get_descriptors()) as Record<string, number>;
+    const mlog = mlogp(R, mol, d.NumRings);
+    const logp = (d.CrippenClogP + mlog) / 2; // consensus of the methods computed here
+    const hba = d.lipinskiHBA + doc.atoms.filter((a) => a.el === 'F').length; // SwissADME counts F as an acceptor
+    const heavy = d.NumHeavyAtoms;
+    const aromHeavy = matches(R, mol, '[a]').length;
     const v: Vals = {
-      mw: d.amw, wlogp: d.CrippenClogP, hbd: d.lipinskiHBD, hba: d.lipinskiHBA,
+      mw: d.amw, wlogp: d.CrippenClogP, mlogp: mlog, logp, hbd: d.lipinskiHBD, hba,
       mr: d.CrippenMR, atoms: d.NumAtoms, rotb: d.NumRotatableBonds, tpsa: d.tpsa,
+      rings: d.NumRings, carbons: heavy - d.NumHeteroatoms, hetero: d.NumHeteroatoms,
     };
+    const rl = rules(v);
+    const esolS = esolLogS(logp, v.mw, v.rotb, heavy ? aromHeavy / heavy : 0);
 
     const ids = doc.atoms.map((a) => a.id);
     const toHit = (set: AlertHit['set']) => (m: { name: string; idx: number[] }): AlertHit => ({ set, name: m.name, atoms: m.idx.map((i) => ids[i]) });
@@ -137,7 +173,14 @@ export function analyzeAdme(full: Doc): Adme | null {
     plain.add_hs_in_place();
     const pains = matchAll(R, plain, 'PAINS', painsData as AlertSet, ids.length).map(toHit('PAINS'));
 
-    const out: Adme = { smiles, wlogp: v.wlogp, tpsa: v.tpsa, mr: v.mr, rules: rules(v), alerts: [...pains, ...brenk], egg: eggTest(v.tpsa, v.wlogp) };
+    const out: Adme = {
+      smiles, wlogp: v.wlogp, tpsa: v.tpsa, mr: v.mr, rules: rl, alerts: [...pains, ...brenk], egg: eggTest(v.tpsa, v.wlogp),
+      formula: formulaOf(doc, d.NumAtoms - heavy), mw: v.mw, heavy, aromHeavy, fsp3: d.FractionCSP3, rotb: v.rotb, hba, hbd: v.hbd,
+      mlogp: mlog, consensus: logp,
+      esol: solubility(esolS, v.mw), ali: solubility(aliLogS(logp, v.tpsa), v.mw), logKp: potts(logp, v.mw),
+      bioscore: bioavailabilityScore(rl[0].pass, isAnion(R, mol), v.tpsa), leadlike: leadlike(v.mw, logp, v.rotb),
+      radar: radarAxes({ logp, mw: v.mw, tpsa: v.tpsa, esolLogS: esolS, fsp3: d.FractionCSP3, rotb: v.rotb }),
+    };
     if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
     cache.set(key, out);
     return out;

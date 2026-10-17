@@ -13,14 +13,15 @@ const DAY = 86_400_000;
 const BACKOFF_MS = [2000, 4000, 8000];
 const MAX_RETRY_AFTER_MS = 60_000;
 const ATTEMPT_TIMEOUT_MS = 20_000;
-const SERVER_RETRIES = 2;        // 500/502/503/504: at most two retries
+const SERVER_RETRIES = 2;        // 500/502/503/504 and network failures (a 5xx without CORS headers looks like one): at most two retries
 const TOTAL_CAP_MS = 45_000;     // one fetchCached call never takes longer than this
 const isServerError = (status: number) => status >= 500 && status <= 599;
 
 /** Minimum gap between two requests to the same host (the "token bucket" holds one token). */
 const hostGap = (host: string): number => (host === 'ebi.ac.uk' || host.endsWith('.ebi.ac.uk') ? 1000 : 500);
 const hostLabel = (host: string): string =>
-  host === 'ebi.ac.uk' || host.endsWith('.ebi.ac.uk') ? 'ChEMBL' : host === 'rcsb.org' || host.endsWith('.rcsb.org') ? 'RCSB' : host;
+  host === 'ebi.ac.uk' || host.endsWith('.ebi.ac.uk') ? 'ChEMBL' : host === 'rcsb.org' || host.endsWith('.rcsb.org') ? 'RCSB'
+    : host === 'pubchem.ncbi.nlm.nih.gov' ? 'PubChem' : host;
 
 // ---- cache: IndexedDB 'kimya-net' v1 / store 'net', with an in-memory fallback (node, private mode, quota) ----
 type Entry = { at: number; data: unknown };
@@ -153,7 +154,10 @@ async function request(url: string, host: string, opts: FetchCachedOpts, signal:
       if (signal.aborted) throw abortReason(signal);
       if (state.timedOut) throw new Error(`${label} took too long to respond. Try again later.`);
       if ((e as { name?: string })?.name === 'AbortError') throw abortError();
-      throw new Error(typeof navigator !== 'undefined' && navigator.onLine === false ? 'No internet connection.' : `Could not reach ${label}. Check your connection and try again.`);
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      // ChEMBL's 5xx error pages carry no CORS headers, so the browser reports them as a plain network failure: treat that like a 5xx and retry.
+      if (!offline && serverRetries < SERVER_RETRIES) { serverRetries++; await sleep(BACKOFF_MS[attempt], signal); continue; }
+      throw new Error(offline ? 'No internet connection.' : `Could not reach ${label}. Check your connection and try again.`);
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', onParentAbort);
