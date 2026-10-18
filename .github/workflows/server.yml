@@ -33,10 +33,22 @@ jobs:
           client-id: ${{ env.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
           subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
-      - name: Build and push image
+      - name: Build image
+        run: docker build -t "$IMAGE:${GITHUB_SHA::7}" -t "$IMAGE:latest" server
+      - name: Start image and check /health
+        run: |
+          docker run -d --name smoke -p 7860:7860 --cpus 2 --memory 4g "$IMAGE:${GITHUB_SHA::7}"
+          ok=0
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:7860/health; then ok=1; break; fi
+            sleep 5
+          done
+          echo; echo "--- container log ---"; docker logs smoke 2>&1 | tail -80
+          docker inspect smoke --format 'status={{.State.Status}} oom={{.State.OOMKilled}} exit={{.State.ExitCode}}'
+          [ "$ok" = 1 ]
+      - name: Push image
         run: |
           az acr login -n "$REGISTRY"
-          docker build -t "$IMAGE:${GITHUB_SHA::7}" -t "$IMAGE:latest" server
           docker push --all-tags "$IMAGE"
       - name: Update container app (if it exists)
         run: |
