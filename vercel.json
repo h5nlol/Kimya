@@ -1,5 +1,5 @@
 {
-  "functions": { "api/kimya/[...path].ts": { "maxDuration": 30 } },
+  "functions": { "api/kimya/**/*.ts": { "maxDuration": 30 } },
   "headers": [
     {
       "source": "/(.*)",
