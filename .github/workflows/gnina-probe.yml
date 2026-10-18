@@ -1,0 +1,12 @@
+name: gnina-probe
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -fL --retry 3 -o gnina https://github.com/gnina/gnina/releases/download/v1.3.3/gnina.cuda12.8.static
+          chmod +x gnina; ls -l gnina; sha256sum gnina
+          ldd ./gnina || true
+          ./gnina --version || true
+          nproc; lscpu | grep -E "Model name|Flags" | head -2 | cut -c1-300
