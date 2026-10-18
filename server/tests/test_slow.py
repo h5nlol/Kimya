@@ -123,7 +123,7 @@ def test_pipeline_plumbing_with_a_fake_engine(tmp_path, monkeypatch):
     assert steps[:4] == ["fetching receptor", "preparing receptor", "preparing ligand", "docking"]
     assert res["scoring"] == "vina" and res["box"]["size"] == [23.9, 19.2, 17.6]
     assert res["poses"][0]["sdf"].rstrip().endswith("$$$$") and res["poses"][0]["score_kcal"] == -7.5
-    assert [e["step"] for e in res["prep_log"]][:3] == ["receptor", "clean", "box"]
+    assert [e["step"] for e in res["prep_log"]][:3] == ["receptor", "box", "clean"]
     assert all({"step", "tool", "version", "detail"} <= set(e) for e in res["prep_log"])
     assert {"Meeko", "PLIP", "AutoDock Vina"} <= {c["tool"] for c in res["citations"]}
     assert all({"tool", "citation", "doi", "url"} <= set(c) for c in res["citations"])

@@ -172,3 +172,16 @@ def test_isolated_worker_survives_a_native_crash(tmp_path, monkeypatch):
     monkeypatch.setattr(isolated.subprocess, "Popen", lambda cmd, **kw: real([sys.executable, "-c", "import os, signal; os.abort()"], **kw))
     with pytest.raises(isolated.JobFailed, match="stopped unexpectedly .signal SIGABRT"):
         isolated.run_isolated(req, tmp_path / "b", lambda s: None)
+
+
+def test_restrict_to_site_keeps_only_chains_near_the_box():
+    from app.dock.receptor import restrict_to_site
+
+    def atom(i, chain, x):
+        return f"ATOM  {i:5d}  CA  ALA {chain}{i:4d}    {x:8.3f}{0:8.3f}{0:8.3f}  1.00  0.00           C"
+
+    txt = "\n".join([atom(1, "A", 0.0), atom(2, "A", 5.0), atom(3, "B", 40.0), atom(4, "C", 12.0)]) + "\nEND\n"
+    f = filter_structure(txt)
+    assert f.n_heavy == 4
+    g, chains = restrict_to_site(f, {"center": [0.0, 0.0, 0.0], "size": [16.0, 16.0, 16.0]}, margin=10.0)
+    assert chains == ["A", "C"] and g.n_heavy == 3 and len(g.protein_xyz) == 3   # chain B is 40 A away; C (12 A) is inside box + 10 A

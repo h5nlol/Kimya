@@ -75,25 +75,10 @@ def run(
     else:
         pdb_text = fetch(rec["pdb_id"])
         log("receptor", "RCSB PDB", None, f"{rec['pdb_id'].upper()} downloaded from files.rcsb.org")
-    if count_atoms(pdb_text) > settings.max_receptor_atoms:
-        raise receptor_mod.ReceptorError(
-            f"Receptor has {count_atoms(pdb_text)} atoms; the limit is {settings.max_receptor_atoms}. Use a single-chain structure."
-        )
-
     progress("preparing receptor")
     filt = receptor_mod.filter_structure(pdb_text)
     if filt.n_heavy == 0:
         raise receptor_mod.ReceptorError("No protein atoms found in this structure.")
-    if filt.n_heavy > settings.max_receptor_atoms:
-        raise receptor_mod.ReceptorError(f"Receptor has {filt.n_heavy} atoms after cleaning; the limit is {settings.max_receptor_atoms}.")
-    kept = sorted({m["name"] for m in filt.metals})
-    log("clean", "Kimya (additives list = src/protein/additives.ts)", None,
-        f"waters, crystallisation additives and the bound ligand removed; metals kept: {', '.join(kept) or 'none'}; "
-        f"{filt.n_heavy} heavy atoms" + (f"; cofactors not kept ({', '.join(filt.dropped_cofactors)})" if filt.dropped_cofactors else ""))
-    if filt.dropped_cofactors:
-        warnings.append(
-            "Cofactors (" + ", ".join(filt.dropped_cofactors) + ") are not part of the docked receptor: Meeko has no template for them."
-        )
 
     # 2. box ---------------------------------------------------------------------------------------
     if req.get("box"):
@@ -108,7 +93,25 @@ def run(
         box = box_from_coords(ref.coords)
         log("box", "Kimya", None, f"around {ref.label} ({ref.n_heavy} heavy atoms) + 4.5 A per side, clamped 16-26 A: center {box['center']}, size {box['size']}")
 
-    rec_prep = receptor_mod.prepare(filt, job_dir / "receptor", log)
+    if filt.n_heavy > settings.max_receptor_atoms:  # big assemblies: dock into the subunit(s) that form the site
+        full = filt.n_heavy
+        filt, chains = receptor_mod.restrict_to_site(filt, box)
+        if filt.n_heavy == 0 or filt.n_heavy > settings.max_receptor_atoms:
+            raise receptor_mod.ReceptorError(
+                f"Receptor has {full} atoms ({filt.n_heavy} in the chains around the site); the limit is {settings.max_receptor_atoms}. Use a single-chain structure."
+            )
+        log("clean", "Kimya", None, f"entry has {full} heavy atoms (limit {settings.max_receptor_atoms}): kept chain(s) {', '.join(chains)} within 10 A of the box, {filt.n_heavy} atoms")
+        warnings.append(f"Large entry ({full} atoms): only chain(s) {', '.join(chains)}, the ones around the binding site, were used as the receptor.")
+    kept = sorted({m["name"] for m in filt.metals})
+    log("clean", "Kimya (additives list = src/protein/additives.ts)", None,
+        f"waters, crystallisation additives and the bound ligand removed; metals kept: {', '.join(kept) or 'none'}; "
+        f"{filt.n_heavy} heavy atoms" + (f"; cofactors not kept ({', '.join(filt.dropped_cofactors)})" if filt.dropped_cofactors else ""))
+    if filt.dropped_cofactors:
+        warnings.append(
+            "Cofactors (" + ", ".join(filt.dropped_cofactors) + ") are not part of the docked receptor: Meeko has no template for them."
+        )
+
+    rec_prep = receptor_mod.prepare(filt, job_dir / "receptor", log, seed)
 
     # 3. ligand -----------------------------------------------------------------------------------
     progress("preparing ligand")

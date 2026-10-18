@@ -133,6 +133,25 @@ def filter_structure(pdb_text: str, keep_comp_as_residue: frozenset[str] | None 
     )
 
 
+def restrict_to_site(f: Filtered, box: dict, margin: float = 10.0) -> tuple[Filtered, list[str]]:
+    """Keep only the chains that have an atom within `margin` A of the box (used when the whole entry exceeds the atom limit:
+    e.g. a COX-2 dimer or a neuraminidase tetramer, where the other subunits are far from the docked site)."""
+    lo = [c - s / 2 - margin for c, s in zip(box["center"], box["size"])]
+    hi = [c + s / 2 + margin for c, s in zip(box["center"], box["size"])]
+    lines = [l for l in f.pdb.splitlines() if l[:6] in ("ATOM  ", "HETATM")]
+    keep = {l[21] for l in lines if all(a <= v <= b for v, a, b in zip(_xyz(l), lo, hi))}
+    kept = [l for l in lines if l[21] in keep]
+    xyz = [_xyz(l) for l in kept]
+    return Filtered(
+        pdb="\n".join(kept) + "\nEND\n",
+        metals=[m for m in f.metals if m["chain"] in keep],
+        het_groups=f.het_groups,
+        dropped_cofactors=f.dropped_cofactors,
+        n_heavy=len(kept),
+        protein_xyz=xyz,
+    ), sorted(keep)
+
+
 def _contacts(g: HetGroup, protein_xyz: list[tuple[float, float, float]], cutoff: float = 4.5) -> int:
     c2 = cutoff * cutoff
     return sum(
@@ -199,6 +218,21 @@ def _variants(topology, positions, metals: list[dict]) -> list[str | None]:
     return out
 
 
+def _misplaced_oxt(topology, positions) -> list:
+    """PDBFixer can add a terminal OXT less than 2 A from the C-alpha (seen on the C-terminal PRO of 1EQG). RDKit then bonds it to CA
+    (valence 5) and Meeko cannot build the residue, so such atoms are removed; a terminal carboxylate O is not needed for docking."""
+    out = []
+    for res in topology.residues():
+        atoms = {a.name: a for a in res.atoms()}
+        oxt, ca = atoms.get("OXT"), atoms.get("CA")
+        if oxt is None or ca is None:
+            continue
+        a, b = positions[oxt.index], positions[ca.index]
+        if math.dist((a.x * 10.0, a.y * 10.0, a.z * 10.0), (b.x * 10.0, b.y * 10.0, b.z * 10.0)) < 2.2:
+            out.append(oxt)
+    return out
+
+
 @dataclass
 class Prepared:
     pdb_path: Path          # prepared receptor with hydrogens (PLIP, GNINA, viewers)
@@ -206,8 +240,15 @@ class Prepared:
     meeko_notes: str = ""
 
 
-def prepare(filtered: Filtered, workdir: Path, log) -> Prepared:
-    """PDBFixer + OpenMM hydrogens + Meeko. `log(step, tool, version, detail)` records each step."""
+def prepare(filtered: Filtered, workdir: Path, log, seed: int = 42) -> Prepared:
+    """PDBFixer + OpenMM hydrogens + Meeko. `log(step, tool, version, detail)` records each step.
+
+    OpenMM's Modeller.addHydrogens (no force field) starts hydrogens at random positions and relaxes them with a crude model, and
+    PDBFixer places missing atoms with a random seed. Both are seeded from the job seed, so the same job gives the same receptor;
+    when Meeko still cannot template a residue because a hydrogen landed on top of a neighbour (about 1 run in 4 on large entries),
+    hydrogens are placed again with the next seed (up to 3 attempts) and the log says so."""
+    import random
+
     from openmm import app, unit
     from pdbfixer import PDBFixer
 
@@ -223,23 +264,33 @@ def prepare(filtered: Filtered, workdir: Path, log) -> Prepared:
     fixer.replaceNonstandardResidues()
     fixer.findMissingAtoms()
     n_missing = sum(len(v) for v in fixer.missingAtoms.values()) + sum(len(v) for v in fixer.missingTerminals.values())
-    fixer.addMissingAtoms()
+    fixer.addMissingAtoms(seed=seed)
     log("fix", "PDBFixer", tools.get("pdbfixer"),
         f"{n_missing} missing heavy atoms added, {n_nonstd} non-standard residues replaced, {n_gaps} chain gaps left as gaps")
 
     variants = _variants(fixer.topology, fixer.positions, filtered.metals)
-    modeller = app.Modeller(fixer.topology, fixer.positions)
-    modeller.addHydrogens(pH=PH, variants=variants)
     forced = sum(1 for v in variants if v)
-    log("protonate", "OpenMM Modeller.addHydrogens", tools.get("openmm"),
-        f"hydrogens added at pH {PH}" + (f"; {forced} metal-bound His/Cys set explicitly (no proton on the metal-binding atom)" if forced else ""))
-
     prepared = workdir / "receptor_h.pdb"
-    with open(prepared, "w") as fh:
-        app.PDBFile.writeFile(modeller.topology, modeller.positions, fh, keepIds=True)
-
     pdbqt = workdir / "receptor.pdbqt"
-    notes = run_meeko_receptor(prepared, pdbqt)
+    for attempt in range(3):
+        modeller = app.Modeller(fixer.topology, fixer.positions)
+        bad_oxt = _misplaced_oxt(modeller.topology, modeller.positions)
+        if bad_oxt:  # see _misplaced_oxt
+            modeller.delete(bad_oxt)
+            log("fix", "Kimya", None, f"{len(bad_oxt)} C-terminal OXT atom(s) PDBFixer placed on top of the C-alpha removed")
+        random.seed(seed + attempt)
+        modeller.addHydrogens(pH=PH, variants=variants)
+        log("protonate", "OpenMM Modeller.addHydrogens", tools.get("openmm"),
+            f"hydrogens added at pH {PH}" + (f"; {forced} metal-bound His/Cys set explicitly (no proton on the metal-binding atom)" if forced else "")
+            + (f"; attempt {attempt + 1} (Meeko could not template a residue after the previous hydrogen placement)" if attempt else ""))
+        with open(prepared, "w") as fh:
+            app.PDBFile.writeFile(modeller.topology, modeller.positions, fh, keepIds=True)
+        try:
+            notes = run_meeko_receptor(prepared, pdbqt)
+            break
+        except ReceptorError:
+            if attempt == 2:
+                raise
     log("pdbqt", "Meeko mk_prepare_receptor", tools.get("meeko"), "receptor converted to AutoDock atom types and charges" + (f" ({notes})" if notes else ""))
     return Prepared(prepared, pdbqt, notes)
 

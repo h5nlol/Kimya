@@ -112,7 +112,7 @@ from Dimorphite-DL, so a sulfonamide such as acetazolamide is docked neutral.
 
 ## Limits and abuse protection
 
-* SMILES at most 500 characters, at most 200 heavy atoms; receptor at most 15 000 non-water atoms (`pdb_text` at most 3 MB).
+* SMILES at most 500 characters, at most 200 heavy atoms; receptor at most 15 000 non-water atoms (`pdb_text` at most 3 MB). A larger PDB entry is cut down to the chains that have an atom within 10 A of the box (COX-2 dimer, neuraminidase tetramer), with a warning; if that is still too big the job fails.
 * Per client IP: 30 `/adme` requests per minute, 6 new docking jobs per hour (identical cached jobs are free).
   Because the Space is private and reached through the Vercel proxy, the proxy should send the browser's address in the
   `X-Kimya-Client-Ip` header (header name configurable); without it the limit applies per proxy IP, i.e. to the whole class.
