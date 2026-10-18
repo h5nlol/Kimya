@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { resetFetchCachedForTests } from '../net/fetchCached';
 import { getRDKit } from '../chem/rdkit';
-import { collectEvidence, emptyDetails, loadDetails, rankedRows, selectHits, withBudget } from './run';
+import { collectEvidence, emptyDetails, loadDetails, loadInfo, rankedRows, selectHits, withBudget } from './run';
 
 // Ibuprofen. Responses below are trimmed from the live services (2026-10); the point is the plumbing, not the chemistry.
 const SMILES = 'CC(C)Cc1ccc(cc1)C(C)C(=O)O';
@@ -147,6 +147,43 @@ describe('loadDetails / rankedRows', () => {
     const before = calls.length;
     await pump(loadDetails(ev, d, 'Homo sapiens'));
     expect(calls.length).toBe(before);
+  });
+});
+
+describe('loadInfo: an empty details answer is not "no targets"', () => {
+  afterEach(() => { vi.useRealTimers(); resetFetchCachedForTests(); });
+  const ev = { family: ['CHEMBL521'], source: 'ChEMBL' as const, hits: [{ id: 'CHEMBL521', parent: 'CHEMBL521', sim: 1 }], acts: [
+    { molecule_chembl_id: 'CHEMBL521', target_chembl_id: 'CHEMBL221', target_organism: 'Homo sapiens', pchembl_value: '6.2' },
+    { molecule_chembl_id: 'CHEMBL521', target_chembl_id: 'CHEMBL230', target_organism: 'Homo sapiens', pchembl_value: '6.6' },
+  ] };
+  const target = { target_chembl_id: 'CHEMBL221', pref_name: 'Prostaglandin G/H synthase 1', organism: 'Homo sapiens',
+    target_components: [{ accession: 'P23219', target_component_synonyms: [{ component_synonym: 'PTGS1', syn_type: 'GENE_SYMBOL' }] }] };
+
+  it('retries once past the cache when the first answer is empty (bench: 565 activities, 0 rows, no error)', async () => {
+    resetFetchCachedForTests();
+    vi.useFakeTimers();
+    let n = 0;
+    serve([[/target.json/, () => json({ targets: n++ ? [target] : [] })]]);
+    const d = emptyDetails();
+    await pump(loadInfo(ev, d, 'Homo sapiens'));
+    expect(n).toBe(2);
+    expect(rankedRows(ev, d, 'Homo sapiens').map((r) => r.id)).toEqual(['CHEMBL221']);
+  });
+
+  it('fails loudly when the details stay empty, and does not mark the targets as skipped', async () => {
+    resetFetchCachedForTests();
+    vi.useFakeTimers();
+    serve([[/target.json/, () => json({ targets: [] })]]);
+    const d = emptyDetails();
+    await expect(pump(loadInfo(ev, d, 'Homo sapiens'))).rejects.toThrow(/no details for the 2 candidate targets/);
+    expect(d.skipped.size).toBe(0);
+  });
+
+  it('treats a malformed answer as an error', async () => {
+    resetFetchCachedForTests();
+    vi.useFakeTimers();
+    serve([[/target.json/, () => json({})]]);
+    await expect(pump(loadInfo(ev, emptyDetails(), 'Homo sapiens'))).rejects.toThrow(/incomplete answer/);
   });
 });
 

@@ -7,6 +7,7 @@ import { docToMolblock } from './molfile';
 import { subDoc } from './model';
 import { aliLogS, bioavailabilityScore, esolLogS, leadlike, potts, radarAxes, solubility } from './adme/formulas';
 import { matches, mlogp } from './adme/mlogp';
+import { tpsaWithSP } from './adme/tpsa';
 import painsData from './alerts/pains.json';
 import brenkData from './alerts/brenk.json';
 
@@ -160,7 +161,7 @@ export function analyzeAdme(full: Doc): Adme | null {
     const aromHeavy = matches(R, mol, '[a]').length;
     const v: Vals = {
       mw: d.amw, wlogp: d.CrippenClogP, mlogp: mlog, logp, hbd: d.lipinskiHBD, hba,
-      mr: d.CrippenMR, atoms: d.NumAtoms, rotb: d.NumRotatableBonds, tpsa: d.tpsa,
+      mr: d.CrippenMR, atoms: d.NumAtoms, rotb: d.NumRotatableBonds, tpsa: tpsaWithSP(R, mol, d.tpsa),
       rings: d.NumRings, carbons: heavy - d.NumHeteroatoms, hetero: d.NumHeteroatoms,
     };
     const rl = rules(v);

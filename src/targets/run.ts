@@ -145,7 +145,12 @@ export async function loadInfo(ev: Evidence, d: Details, species: Species, opts:
   const cand = aggregate(ev, species).slice(0, DETAIL_CANDIDATES);
   const need = cand.map((r) => r.id).filter((id) => !d.info.has(id) && !d.skipped.has(id));
   if (!need.length) return;
-  for (const t of await fetchTargetInfo(need, { signal: opts.signal })) d.info.set(t.id, t);
+  let got = await fetchTargetInfo(need, { signal: opts.signal });
+  // ChEMBL can answer a busy moment with an empty list (HTTP 200), and that answer would be cached: ask once more, skipping the cache, and never
+  // report "nothing found" when the details request itself gave nothing (the targets were ranked, so some of them are single proteins).
+  if (!got.length && !d.info.size) got = await fetchTargetInfo(need, { signal: opts.signal, fresh: true });
+  if (!got.length && !d.info.size) throw new Error(`ChEMBL returned no details for the ${need.length} candidate targets. Try again later.`);
+  for (const t of got) d.info.set(t.id, t);
   for (const id of need) if (!d.info.has(id)) d.skipped.add(id);
 }
 

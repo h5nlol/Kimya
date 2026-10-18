@@ -12,7 +12,7 @@
  *  - onShowEntry    Called every animation frame of "Show entry (illustration)" with the interpolated atoms; the last frame is the pose.
  *  - onBoxChange    Called with the current box (for a wireframe in the 3D view) whenever it changes.
  *  - onResult       Called with the full result (poses, H-bonds, interacting residues) or null.
- *  - seed           Fixed Vina random seed (tests / reproducible runs); omitted = random.
+ *  - seed           Initial Vina random seed; default 42 (editable under Binding box), so repeated runs give the same poses.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Info, Play, Square } from 'lucide-react';
@@ -73,6 +73,7 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
   const [sel, setSel] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [boxOpen, setBoxOpen] = useState(false);
+  const [seedVal, setSeedVal] = useState(seed ?? 42);
   const [bondsOpen, setBondsOpen] = useState(true);
   const [contactsOpen, setContactsOpen] = useState(true);
   const [animating, setAnimating] = useState(false);
@@ -143,7 +144,7 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
       if (!receptor.atomCount) throw new Error('No protein atoms found in this structure.');
       const ligand = await docToLigandPdbqt(doc);
       if (id !== runId.current) return;
-      const handle = runDocking({ receptor, ligand, box, profile, reference: parsed.ref, seed, onProgress: (p) => { if (id === runId.current) setProgress(p); } });
+      const handle = runDocking({ receptor, ligand, box, profile, reference: parsed.ref, seed: seedVal, onProgress: (p) => { if (id === runId.current) setProgress(p); } });
       runner.current = handle;
       setPhase('running');
       const res = await handle.promise;
@@ -241,6 +242,9 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
             </div>
             <div className="dock-grid-3">
               {['x', 'y', 'z'].map((ax, k) => <NumField key={ax} label={`Size ${ax}`} value={box.size[k]} onCommit={(v) => setSize(k, v)} disabled={running} min={8} max={40} />)}
+            </div>
+            <div className="dock-grid-3">
+              <NumField label="Seed" value={seedVal} onCommit={(v) => setSeedVal(Math.max(0, Math.min(2147483647, Math.round(v))))} disabled={running} min={0} max={2147483647} />
             </div>
             {bigBox && <div className="dock-hint">Boxes over 26 Å search a larger space: slower and less precise.</div>}
           </div>

@@ -30,6 +30,12 @@ test.describe('Docking (P5)', () => {
     expect(engineWorkers(page)).toBe(0); // nothing runs (or loads) until the user starts docking
   });
 
+  test('Seed field (Binding box section) defaults to 42 so docking is reproducible', async ({ page }) => {
+    await ready(page);
+    await page.getByRole('button', { name: /Binding box/ }).click();
+    await expect(page.getByLabel('Seed')).toHaveValue('42');
+  });
+
   test('Cancel stops the engine and its threads; the UI stays responsive', async ({ page }) => {
     await ready(page);
     await page.getByRole('button', { name: 'Standard', exact: true }).click();

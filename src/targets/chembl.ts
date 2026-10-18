@@ -84,11 +84,12 @@ type RawTarget = {
 };
 
 /** Details of single-protein targets (non-protein targets, cell lines and complexes are silently dropped). */
-export async function fetchTargetInfo(ids: string[], { signal }: Sig = {}): Promise<TargetInfo[]> {
+export async function fetchTargetInfo(ids: string[], { signal, fresh }: Sig & { fresh?: boolean } = {}): Promise<TargetInfo[]> {
   if (!ids.length) return [];
   const r = await fetchCached<{ targets: RawTarget[] }>(
     `${API}/target.json?target_chembl_id__in=${quote(ids)}&target_type=SINGLE%20PROTEIN&limit=1000`
-    + '&only=target_chembl_id,pref_name,organism,target_components', { ttlDays: 30, signal });
+    + '&only=target_chembl_id,pref_name,organism,target_components', { ttlDays: fresh ? 0 : 30, signal }); // ttl 0 = skip the cached answer
+  if (!Array.isArray(r?.targets)) throw new Error('ChEMBL sent an incomplete answer. Try again later.');
   return r.targets.map((t) => {
     const c = t.target_components[0];
     const gene = c?.target_component_synonyms.find((s) => s.syn_type === 'GENE_SYMBOL')?.component_synonym ?? '';

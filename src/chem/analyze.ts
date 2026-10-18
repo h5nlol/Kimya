@@ -4,6 +4,7 @@ import type { Analysis, AtomInfo, Doc, MolProps } from '../types';
 import { getRDKit, rdkitSync } from './rdkit';
 import type { MainModule, Mol } from './rdkit';
 import { docToMolblock } from './molfile';
+import { tpsaWithSP } from './adme/tpsa';
 
 const NO_HS = JSON.stringify({ removeHs: false }); // keep atom order = doc order
 
@@ -89,7 +90,7 @@ function propsOf(R: MainModule, doc: Doc, h: number[]): MolProps | null {
     return {
       formula: parts.join('.'), mw, exactMw: d.exactmw,
       composition: hill(total).map((el) => ({ el, pct: wsum ? (total.get(el)! * atomicWeight(R, el) * 100) / wsum : 0 })),
-      clogp, tpsa: d.tpsa, hbd, hba, rotb: d.NumRotatableBonds,
+      clogp, tpsa: tpsaWithSP(R, mol, d.tpsa), hbd, hba, rotb: d.NumRotatableBonds,
       lipinski: { pass: violations.length <= 1, violations },
       smiles: mol.get_smiles(), inchi, inchikey: inchi ? R.get_inchikey_for_inchi(inchi) : '',
     };

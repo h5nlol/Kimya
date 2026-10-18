@@ -15,7 +15,7 @@ export const INFO: Record<string, Info> = {
   hba: { what: 'Hydrogen-bond acceptors: nitrogen, oxygen and fluorine atoms, as SwissADME counts them.', cite: 'Lipinski CA et al. Adv Drug Deliv Rev 1997, 23, 3–25.' },
   hbd: { what: 'Hydrogen-bond donors: N–H and O–H groups.', cite: 'Lipinski CA et al. Adv Drug Deliv Rev 1997, 23, 3–25.' },
   mr: { what: 'Molar refractivity, a measure of volume and polarizability (Wildman–Crippen atom contributions).', cite: WC },
-  tpsa: { what: 'Topological polar surface area: surface of polar atoms (N and O with their hydrogens), summed from fragment contributions. Radar axis POLAR (20–130 Å²). S and P are not counted, which can make sulfur drugs read lower than SwissADME.', cite: 'Ertl P, Rohde B, Selzer P. J Med Chem 2000, 43, 3714–3717.' },
+  tpsa: { what: 'Topological polar surface area: surface of polar atoms (N, O, S and P with their hydrogens), summed from fragment contributions, S and P included as in SwissADME. Radar axis POLAR (20–130 Å²).', cite: 'Ertl P, Rohde B, Selzer P. J Med Chem 2000, 43, 3714–3717.' },
 
   wlogp: { what: 'Atom-additive octanol/water logP (Wildman–Crippen). Same method as RDKit’s Crippen logP. Used on the BOILED-Egg plot and in the Ghose and Egan filters.', cite: WC },
   mlogp: { what: 'Moriguchi logP: a 13-term regression on counts of carbons, halogens, N/O atoms, unsaturation, proximity effects and a few structural flags. Re-created here from the published equation: other structures can differ from SwissADME by a few tenths.', cite: 'Moriguchi I et al. Chem Pharm Bull 1992, 40, 127–130; 1994, 42, 976–978.' },
