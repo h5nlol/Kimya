@@ -35,7 +35,7 @@ ENV PYTHONUNBUFFERED=1 \
 
 # libgomp1: OpenMP runtime for torch, AutoGrid and GNINA. curl: GNINA download + healthcheck.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libgomp1 curl ca-certificates \
+ && apt-get install -y --no-install-recommends libgomp1 libxrender1 libxext6 libsm6 curl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
 # PLIP's metadata asks for the PyPI `openbabel` source package; the manylinux `openbabel-wheel` (InChI included, which
