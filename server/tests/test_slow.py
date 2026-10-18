@@ -17,7 +17,8 @@ from app.config import Settings
 from app.dock import pipeline, receptor as R
 from app.dock.rcsb import fetch_pdb_text
 
-MK1_SMILES = "CC(C)(C)NC(=O)[C@@H]1CN(CCN1C[C@@H](C[C@@H](Cc2ccccc2)C(=O)N[C@@H]3[C@H](Cc4ccccc34)O)O)Cc5cccnc5"
+# Stereo as in the PDB chemical component MK1 (InChIKey CBVCZFGXHXORBI-PXQQMZJSSA-N); an earlier copy had two centres inverted.
+MK1_SMILES = "CC(C)(C)NC(=O)[C@@H]1CN(CCN1C[C@H](C[C@@H](Cc2ccccc2)C(=O)N[C@@H]3[C@@H](Cc4ccccc34)O)O)Cc5cccnc5"
 AZM_SMILES = "CC(=O)Nc1nnc(s1)S(N)(=O)=O"
 
 
