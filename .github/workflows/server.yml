@@ -80,7 +80,7 @@ jobs:
           docker push --all-tags "$IMAGE"
       - name: Update container app (if it exists)
         run: |
-          az extension add -n containerapp -y
+          az extension add -n containerapp --version 1.3.0b5 -y  # newer previews send a managed identity, which Container Apps express environments reject
           if az containerapp show -g "$RG" -n "$APP" -o none 2>/dev/null; then
             az containerapp update -g "$RG" -n "$APP" --image "$IMAGE:${GITHUB_SHA::7}" -o none
           else
