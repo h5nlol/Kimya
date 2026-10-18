@@ -1,0 +1,1 @@
+{ "version": "1.0.0-fixture", "tools": { "rdkit": "2024.09.1", "admet_ai": "2.0.1", "dimorphite_dl": "2.0.1", "meeko": "0.6.1", "vina": "1.2.7", "plip": "2.4.0", "pdbfixer": "1.10", "openmm": "8.2" } }

@@ -1,0 +1,17 @@
+{
+  "input": { "smiles": "CC(C)Cc1ccc(cc1)C(C)C(=O)O", "canonical": "CC(C)Cc1ccc(C(C)C(=O)O)cc1" },
+  "species74": [{ "smiles": "CC(C)Cc1ccc(C(C)C(=O)[O-])cc1", "fraction": 0.99 }],
+  "values": [
+    { "group": "Physicochemical (RDKit)", "key": "mw", "label": "Molecular weight", "value": 206.285, "unit": "g/mol", "kind": "computed",
+      "source": { "tool": "RDKit", "version": "2024.09.1", "citation": "RDKit: Open-source cheminformatics. Landrum G.", "doi": "10.5281/zenodo.591637" } },
+    { "group": "Physicochemical (RDKit)", "key": "tpsa", "label": "TPSA", "value": 37.3, "unit": "Å²", "kind": "computed",
+      "source": { "tool": "RDKit", "version": "2024.09.1", "citation": "Ertl P. et al. J Med Chem 2000, 43, 3714.", "doi": "10.1021/jm000942e" } },
+    { "group": "Physicochemical (RDKit)", "key": "hbd", "label": "H-bond donors (Lipinski)", "value": 1, "kind": "computed",
+      "source": { "tool": "RDKit", "version": "2024.09.1", "citation": "Lipinski C. et al. Adv Drug Deliv Rev 1997.", "doi": "10.1016/S0169-409X(96)00423-1" } },
+    { "group": "ADMET (ADMET-AI)", "key": "hia", "label": "Human intestinal absorption", "value": 0.97, "unit": "probability", "kind": "model",
+      "source": { "tool": "ADMET-AI", "version": "2.0.1", "citation": "Swanson K. et al. Bioinformatics 2024, 40, btae416.", "doi": "10.1093/bioinformatics/btae416" } },
+    { "group": "Experimental (PubChem)", "key": "xlogp3", "label": "XLogP3", "value": 3.5, "kind": "experimental", "url": "https://pubchem.ncbi.nlm.nih.gov/compound/3672",
+      "source": { "tool": "PubChem", "version": "2026", "citation": "Kim S. et al. Nucleic Acids Res 2023.", "doi": "10.1093/nar/gkac956" } }
+  ],
+  "warnings": []
+}

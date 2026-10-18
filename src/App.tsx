@@ -27,6 +27,7 @@ import { RadicalsTable } from './ui/RadicalsTable';
 import { ShortcutsDialog } from './ui/ShortcutsDialog';
 import { CheckDialog, FromTextDialog } from './ui/StructureDialogs';
 import { ImportDialog } from './ui/ImportDialog';
+import { SettingsDialog } from './ui/SettingsDialog';
 import { insertDocs, insertFromText, pasteAction } from './ui/structure';
 import { ATOM_BAR } from './ui/tools';
 import { useFiles } from './ui/useFiles';
@@ -56,6 +57,7 @@ export default function App() {
   const [check, setCheck] = useState(false);
   const [fromText, setFromText] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [pane3d, setPane3d] = useState(false);
   const [run3d, setRun3d] = useState(0);
   const open3D = useCallback(() => { setPane3d(true); setRun3d((n) => n + 1); }, []);
@@ -104,6 +106,7 @@ export default function App() {
     openCheck: () => setCheck(true),
     openFromText: () => setFromText(true),
     openImport: () => setImportOpen(true),
+    openSettings: () => setSettingsOpen(true),
     open3D,
     file: files.file,
   });
@@ -136,6 +139,7 @@ export default function App() {
       {check && <CheckDialog analysis={analysis} onClose={() => setCheck(false)} phone={phone} />}
       {fromText && <FromTextDialog onInsert={(t) => insertFromText(() => live.current, dispatch, t)} onClose={() => setFromText(false)} phone={phone} />}
       {importOpen && <ImportDialog onInsert={(docs) => insertDocs(() => live.current, dispatch, docs)} onClose={() => setImportOpen(false)} phone={phone} />}
+      {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} phone={phone} />}
       {files.dialogs}
       {tutorial > 0 && <Tutorial key={tutorial} doc={state.doc} hist={state.past.length} analysis={analysis} pane3d={pane3d} propsOpen={propsOpen} phone={phone} onExit={() => setTutorial(0)} />}
       {ctx && <ContextMenu target={ctx} doc={state.doc} dispatch={dispatch} onClose={closeCtx} phone={phone} selection={state.selection.atoms} />}

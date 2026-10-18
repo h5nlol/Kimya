@@ -36,6 +36,7 @@ export type MenuCtx = {
   openCheck: () => void;
   openFromText: () => void;
   openImport: () => void;
+  openSettings: () => void;
   open3D: () => void;
   file: {
     newDoc: () => void; open: () => void; save: () => void; saveAs: () => void; importFile: () => void;
@@ -66,6 +67,8 @@ export function buildMenus(c: MenuCtx): Menu[] {
       sep,
       { label: 'Import…', onSelect: c.file.importFile },
       { label: 'Import Structure…', shortcut: 'Ctrl+Shift+I', onSelect: c.openImport },
+      { label: 'Settings…', onSelect: c.openSettings },
+      sep,
       { label: 'Export', items: [
         { label: 'MDL Molfile (.mol)', disabled: !hasAny, onSelect: () => c.file.exportAs('mol') },
         { label: 'SMILES (.smi)', disabled: !hasAny, onSelect: () => c.file.exportAs('smi') },

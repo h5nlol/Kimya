@@ -13,14 +13,23 @@
  *  - onBoxChange    Called with the current box (for a wireframe in the 3D view) whenever it changes.
  *  - onResult       Called with the full result (poses, H-bonds, interacting residues) or null.
  *  - seed           Initial Vina random seed; default 42 (editable under Binding box), so repeated runs give the same poses.
+ *  - pdbId          RCSB id of the loaded entry; with an analysis server set the server fetches it itself (otherwise the structure text is sent).
+ *
+ * Engines: with an analysis server set (File > Settings) the default is the server (Vina + Meeko, AutoDock4Zn for zinc, optional GNINA),
+ * with 'In browser (offline)' as the fallback; with no server the panel is exactly the in-browser Vina panel.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Info, Play, Square } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Info, Loader2, Play, Square } from 'lucide-react';
 import type { Doc } from '../types';
 import type { DockingAtom, DockingBox, DockingPose, DockProfile, DockProgress, DockResult } from './types';
 import { docToLigandPdbqt, findCoCrystalLigand, listCoCrystalLigands, parseProteinAtoms, prepareReceptor } from './prep';
 import { CancelledError, type DockRunnerHandle, runDocking } from './runner';
 import { ENTRY_ANIMATION_DURATION_MS, ENTRY_ILLUSTRATION_LABEL, interpolateEntryPose } from './entry';
+import { JobError, pollDock, postDock } from '../net/server';
+import type { DockStatus } from '../net/server';
+import { WAKING_TEXT, useServerHealth, whenReady } from '../net/serverHealth';
+import { buildDockRequest, ligandSmiles, scoringLabel, toDockResult } from './serverRun';
+import { ServerDetails } from './ServerDetails';
 
 export type DockPanelProps = {
   doc: Doc;
@@ -32,7 +41,10 @@ export type DockPanelProps = {
   onBoxChange?: (box: DockingBox) => void;
   onResult?: (result: DockResult | null) => void;
   seed?: number;
+  pdbId?: string;
 };
+
+type Engine = 'server-vina' | 'server-gnina' | 'browser';
 
 const PHONE_QUERY = '(max-width: 767px)';
 const PHONE_WARNING = 'Docking on a phone can take minutes and use a lot of battery.';
@@ -64,7 +76,7 @@ function NumField({ label, value, onCommit, disabled, min, max }: { label: strin
   );
 }
 
-export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose, onShowEntry, onBoxChange, onResult, seed }: DockPanelProps) {
+export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose, onShowEntry, onBoxChange, onResult, seed, pdbId }: DockPanelProps) {
   const isPhone = phone ?? (typeof window !== 'undefined' && window.matchMedia(PHONE_QUERY).matches);
   const [profile, setProfile] = useState<DockProfile>(isPhone ? 'quick' : 'standard');
   const [phase, setPhase] = useState<'idle' | 'preparing' | 'running'>('idle');
@@ -78,6 +90,13 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
   const [contactsOpen, setContactsOpen] = useState(true);
   const [animating, setAnimating] = useState(false);
   const [customBox, setCustomBox] = useState<DockingBox | null>(null);
+
+  const health = useServerHealth();
+  const [choice, setChoice] = useState<Engine | null>(null);
+  const [srvStatus, setSrvStatus] = useState<DockStatus | null>(null);
+  const [errSrv, setErrSrv] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const jobRef = useRef<string | null>(null);
 
   const runId = useRef(0);
   const runner = useRef<DockRunnerHandle | null>(null);
@@ -100,6 +119,23 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
   const box: DockingBox = customBox ?? parsed?.ref?.box ?? parsed?.fallback ?? { center: [0, 0, 0], size: [22, 22, 22] };
   const running = phase !== 'idle';
 
+  const serverSet = !!health.url;
+  const hs = health.state.status;
+  const tools = health.state.health?.tools ?? {};
+  const hasGnina = !!tools.gnina;
+  const wanted = choice === 'server-gnina' && !hasGnina ? null : choice;
+  const engine: Engine = !serverSet ? 'browser' : wanted ?? (hs === 'down' ? 'browser' : 'server-vina');
+  const onServer = engine !== 'browser';
+  const vinaV = tools.vina ? String(tools.vina) : '1.2.7';
+  const pickEngine = (e: Engine) => {
+    if (e === engine) return;
+    stopRun();
+    setPhase('idle');
+    setError(null);
+    clearResult();
+    setChoice(e);
+  };
+
   const stopAnimation = () => {
     if (raf.current !== null) cancelAnimationFrame(raf.current);
     raf.current = null;
@@ -107,6 +143,10 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
   };
   const stopRun = () => {
     runId.current++;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    jobRef.current = null;
+    setSrvStatus(null);
     runner.current?.cancel();
     runner.current = null;
   };
@@ -130,7 +170,57 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
   useEffect(() => { cb.current.onBoxChange?.(box); }, [box.center[0], box.center[1], box.center[2], box.size[0], box.size[1], box.size[2]]);
   useEffect(() => () => { stopRun(); if (raf.current !== null) cancelAnimationFrame(raf.current); }, []);
 
+  const startServer = async () => {
+    if (!parsed) return;
+    const id = ++runId.current;
+    const ctl = new AbortController();
+    abortRef.current = ctl;
+    const t0 = Date.now();
+    setError(null);
+    setErrSrv(false);
+    clearResult();
+    setSrvStatus(null);
+    setPhase('preparing');
+    try {
+      let job = jobRef.current;
+      if (!job) {
+        const smiles = await ligandSmiles(doc);
+        await whenReady(health.url);
+        if (id !== runId.current) return;
+        const req = buildDockRequest({
+          smiles, pdbId, pdbText: structure?.text, box, sendBox: !!customBox || !parsed.ref, cocrystal: parsed.ref?.resName,
+          seed: seedVal, engine: engine === 'server-gnina' ? 'gnina' : 'vina',
+        });
+        const sub = await postDock(req, { signal: ctl.signal });
+        if (id !== runId.current) return;
+        job = jobRef.current = sub.job_id;
+        setSrvStatus({ status: sub.status === 'done' ? 'running' : sub.status, position: sub.position });
+      }
+      setPhase('running');
+      const out = await pollDock(job, { signal: ctl.signal, onStatus: (st) => { if (id === runId.current) setSrvStatus(st); } });
+      if (id !== runId.current) return;
+      const res = toDockResult(out, box, Date.now() - t0);
+      jobRef.current = null;
+      abortRef.current = null;
+      setSrvStatus(null);
+      setResult(res);
+      setSel(0);
+      setPhase('idle');
+      cb.current.onResult?.(res);
+      cb.current.onSelectPose?.(res.poses[0]);
+    } catch (e) {
+      if (id !== runId.current || (e as { name?: string })?.name === 'AbortError') return;
+      if (e instanceof JobError) jobRef.current = null; // the job itself failed: Retry submits a new one
+      abortRef.current = null;
+      setSrvStatus(null);
+      setPhase('idle');
+      setErrSrv(true);
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const start = async () => {
+    if (onServer) return startServer();
     if (!parsed) return;
     const id = ++runId.current;
     setError(null);
@@ -205,16 +295,45 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
     <div className="dock-panel">
       <div className="dock-header">
         <h3 className="dock-title">Docking</h3>
-        <span className="dock-badge">AutoDock Vina 1.2.3</span>
+        <span className="dock-badge">{!onServer ? 'AutoDock Vina 1.2.3' : engine === 'server-gnina' ? `GNINA ${tools.gnina}` : `AutoDock Vina ${vinaV}`}</span>
       </div>
 
-      {isPhone && (
+      {isPhone && !onServer && (
         <div className="dock-alert" role="note">
           <AlertTriangle size={16} aria-hidden />
           <span>{PHONE_WARNING}</span>
         </div>
       )}
 
+      {serverSet && (
+        <div className="dock-section">
+          <span className="dock-label" id="dock-engine-label">Engine</span>
+          <div className="dock-engines" role="group" aria-labelledby="dock-engine-label">
+            <button type="button" className="dock-engine" aria-pressed={engine === 'server-vina'} disabled={running || hs === 'down'} onClick={() => pickEngine('server-vina')}>
+              <span>Server: AutoDock Vina {vinaV} + Meeko (AutoDock4Zn for zinc)</span>
+              <small>{hs === 'ok' ? 'Connected' : hs === 'waking' ? WAKING_TEXT : hs === 'down' ? 'Not reachable' : 'Contacting the server…'}</small>
+            </button>
+            {hasGnina && (
+              <button type="button" className="dock-engine" aria-pressed={engine === 'server-gnina'} disabled={running} onClick={() => pickEngine('server-gnina')}>
+                <span>Server: GNINA {String(tools.gnina)} (CNN rescoring)</span>
+                <small>Slower; scores are CNN scores</small>
+              </button>
+            )}
+            <button type="button" className="dock-engine" aria-pressed={engine === 'browser'} disabled={running} onClick={() => pickEngine('browser')}>
+              <span>In browser (offline)</span>
+              <small>AutoDock Vina 1.2.3 on this device; nothing is sent</small>
+            </button>
+          </div>
+          {hs === 'down' && (
+            <div className="dock-alert dock-alert-error" role="alert">
+              <AlertTriangle size={16} aria-hidden />
+              <span>The analysis server is not reachable: {health.state.error} Using the in-browser engine. <button type="button" className="dock-link" onClick={health.recheck}>Retry</button></span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {!onServer && (
       <div className="dock-section">
         <div className="dock-row">
           <span className="dock-label" id="dock-profile-label">Profile</span>
@@ -225,6 +344,12 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
         </div>
         <div className="dock-hint">{profile === 'quick' ? 'Exhaustiveness 2, up to 2 threads: a fast first look, it can miss the best pose of a flexible ligand.' : 'Exhaustiveness 8, up to 8 threads: slower, more reliable.'} Up to 9 poses.</div>
       </div>
+      )}
+      {onServer && (
+        <div className="dock-section">
+          <div className="dock-hint">Runs on the server's queue with exhaustiveness 8 and the seed under Binding box, so the same inputs give the same poses. The ligand is protonated for pH 7.4 there.</div>
+        </div>
+      )}
 
       <div className="dock-section">
         <button type="button" className="dock-accordion-header" aria-expanded={boxOpen} onClick={() => setBoxOpen((v) => !v)}>
@@ -256,7 +381,7 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
           Ligand: {hasLigand ? 'the drawn molecule (largest fragment, as drawn: neutral, not protonated)' : 'draw a molecule first'}
         </div>
         {!running ? (
-          <button type="button" className="dock-btn dock-btn-primary" onClick={start} disabled={!parsed || !hasLigand}>
+          <button type="button" className="dock-btn dock-btn-primary" onClick={start} disabled={!parsed || !hasLigand || (onServer && hs === 'down')}>
             <Play size={16} aria-hidden />
             <span>Start docking</span>
           </button>
@@ -266,7 +391,13 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
             <span>Cancel</span>
           </button>
         )}
-        {running && (
+        {running && onServer && (
+          <div className="dock-stage" role="status" aria-live="polite">
+            <Loader2 size={14} aria-hidden />
+            <span>{srvStatus?.status === 'queued' ? `Queued: position ${srvStatus.position ?? '?'}` : srvStatus?.status === 'running' ? `Running${srvStatus.stage ? `: ${srvStatus.stage}` : '…'}` : hs === 'waking' ? WAKING_TEXT : 'Contacting the server…'}</span>
+          </div>
+        )}
+        {running && !onServer && (
           <div className="dock-progress-wrap">
             <div className="dock-progress-bar-bg" role="progressbar" aria-label="Docking progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent}>
               <div className="dock-progress-bar-fill" style={{ width: `${progress.percent}%` }} />
@@ -277,7 +408,7 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
         {error && (
           <div className="dock-alert dock-alert-error" role="alert">
             <AlertTriangle size={16} aria-hidden />
-            <span>{error}</span>
+            <span>{error}{errSrv && <> <button type="button" className="dock-link" onClick={() => void start()}>Retry</button></>}</span>
           </div>
         )}
       </div>
@@ -286,17 +417,21 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
         <div className="dock-section dock-results">
           <div className="dock-results-header">
             <h4 className="dock-subtitle">Poses ({result.poses.length})</h4>
-            <span className="dock-duration">{(result.durationMs / 1000).toFixed(1)} s, {result.threads} thread{result.threads === 1 ? '' : 's'}</span>
+            <span className="dock-duration">{(result.durationMs / 1000).toFixed(1)} s, {result.server ? `on the server (${result.server.engine || 'vina'})` : `${result.threads} thread${result.threads === 1 ? '' : 's'}`}</span>
           </div>
-          <div className="dock-note">{SCORE_NOTE}</div>
+          <div className="dock-note">{result.server ? `${scoringLabel(result.server.scoring)} score: an estimate, not a measured binding constant.` : SCORE_NOTE}</div>
           <div className="dock-table-wrap">
           <table className="dock-table">
             <thead>
               <tr>
                 <th scope="col">Pose</th>
                 <th scope="col">kcal/mol</th>
-                <th scope="col" title="RMSD lower bound to the best pose">RMSD l.b.</th>
-                <th scope="col" title="RMSD upper bound to the best pose">RMSD u.b.</th>
+                {result.server ? (result.server.cnn.some((c) => c !== undefined) && <th scope="col" title="GNINA CNN pose score (0-1, higher is better)">CNN</th>) : (
+                  <>
+                    <th scope="col" title="RMSD lower bound to the best pose">RMSD l.b.</th>
+                    <th scope="col" title="RMSD upper bound to the best pose">RMSD u.b.</th>
+                  </>
+                )}
                 {result.poses[0].rmsdToCrystal !== undefined && <th scope="col" title="Heavy-atom RMSD to the co-crystal ligand">vs crystal</th>}
               </tr>
             </thead>
@@ -309,8 +444,12 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
                     </button>
                   </td>
                   <td className="dock-cell-affinity">{p.affinityKcalMol.toFixed(1)}</td>
-                  <td>{p.rmsdLowerBound.toFixed(2)}</td>
-                  <td>{p.rmsdUpperBound.toFixed(2)}</td>
+                  {result.server ? (result.server.cnn.some((c) => c !== undefined) && <td>{result.server.cnn[i] !== undefined ? result.server.cnn[i]!.toFixed(2) : '—'}</td>) : (
+                    <>
+                      <td>{p.rmsdLowerBound.toFixed(2)}</td>
+                      <td>{p.rmsdUpperBound.toFixed(2)}</td>
+                    </>
+                  )}
                   {p.rmsdToCrystal !== undefined && (
                     <td className="dock-cell-crystal">
                       {p.rmsdToCrystal.toFixed(2)} Å{p.rmsdToCrystal <= 2.5 && <Check size={12} aria-label="within 2.5 Å" />}
@@ -333,6 +472,9 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
             </div>
           </div>
 
+          {result.server && <ServerDetails server={result.server} sel={sel} />}
+
+          {!result.server && (<>
           <div className="dock-subblock">
             <button type="button" className="dock-accordion-header" aria-expanded={bondsOpen} onClick={() => setBondsOpen((v) => !v)}>
               {bondsOpen ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
@@ -369,11 +511,12 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
               </div>
             )}
           </div>
+          </>)}
         </div>
       )}
 
       <div className="dock-footer-note">
-        Receptor: protein chains only, polar hydrogens added for pH ≈ 7.4 (Asp/Glu deprotonated, His as HIE), no waters or ligands. Rigid receptor, flexible ligand.
+        {onServer ? 'Server run: receptor prepared with PDBFixer (pH 7.4) and Meeko, waters and crystallisation additives removed, rigid receptor, flexible ligand. The steps and tool versions are listed under Preparation log.' : <>Receptor: protein chains only, polar hydrogens added for pH ≈ 7.4 (Asp/Glu deprotonated, His as HIE), no waters or ligands. Rigid receptor, flexible ligand.</>}
       </div>
     </div>
   );

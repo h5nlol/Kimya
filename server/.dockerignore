@@ -1,0 +1,11 @@
+.venv
+.env.local
+.env
+data
+__pycache__
+*.pyc
+.pytest_cache
+work_*
+*.pdb
+*.sqlite*
+README.md

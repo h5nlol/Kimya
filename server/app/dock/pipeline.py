@@ -1,0 +1,199 @@
+"""The docking pipeline (SPEC B1): receptor -> ligand -> box -> engine -> PLIP -> result."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Callable
+
+from rdkit import Chem
+
+from ..citations import cite, url_for
+from ..config import Settings
+from ..versions import python_tools, autogrid_version, gnina_version
+from . import engines, interactions, ligand as ligand_mod, receptor as receptor_mod
+from .box import box_from_coords, contains, validate_box
+from .rcsb import fetch_pdb_text
+from .additives import WATERS
+
+Progress = Callable[[str], None]
+
+
+def count_atoms(pdb_text: str) -> int:
+    """Non-water ATOM/HETATM records (the 15k-atom receptor limit)."""
+    n = 0
+    for line in pdb_text.splitlines():
+        if line.startswith(("ATOM  ", "HETATM")) and line[17:20].strip().upper() not in WATERS:
+            n += 1
+    return n
+
+
+class PrepLog:
+    def __init__(self) -> None:
+        self.entries: list[dict] = []
+
+    def __call__(self, step: str, tool: str, version: str | None, detail: str) -> None:
+        self.entries.append({"step": step, "tool": tool, "version": version, "detail": detail})
+
+
+
+def _citation(tool: str, version: str | None, key: str) -> dict:
+    c, doi = cite(key)
+    return {"tool": tool, "version": version, "citation": c, "doi": doi, "url": url_for(key)}
+
+
+def pose_sdf(mol: Chem.Mol, rank: int, score: float, extra: dict | None = None) -> str:
+    m = Chem.Mol(mol)
+    m.SetProp("_Name", f"Kimya pose {rank}")
+    m.SetProp("score_kcal_mol", f"{score:.3f}")
+    for k, v in (extra or {}).items():
+        if v is not None:
+            m.SetProp(k, f"{v:.4f}")
+    return Chem.MolToMolBlock(m) + "$$$$\n"
+
+
+def run(
+    req: dict,
+    job_dir: Path,
+    settings: Settings,
+    progress: Progress = lambda s: None,
+    fetch: Callable[[str], str] = fetch_pdb_text,
+) -> dict:
+    """Run one docking job. `req` is the validated request (see main.DockRequest)."""
+    log = PrepLog()
+    warnings: list[str] = []
+    tools = python_tools()
+    engine = req.get("engine", "vina")
+    seed = int(req.get("seed", 42))
+    exhaustiveness = int(req.get("exhaustiveness", 8))
+    job_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. receptor ---------------------------------------------------------------------------------
+    progress("fetching receptor")
+    rec = req["receptor"]
+    if rec.get("pdb_text"):
+        pdb_text = rec["pdb_text"]
+        log("receptor", "user upload", None, "structure supplied by the user")
+    else:
+        pdb_text = fetch(rec["pdb_id"])
+        log("receptor", "RCSB PDB", None, f"{rec['pdb_id'].upper()} downloaded from files.rcsb.org")
+    if count_atoms(pdb_text) > settings.max_receptor_atoms:
+        raise receptor_mod.ReceptorError(
+            f"Receptor has {count_atoms(pdb_text)} atoms; the limit is {settings.max_receptor_atoms}. Use a single-chain structure."
+        )
+
+    progress("preparing receptor")
+    filt = receptor_mod.filter_structure(pdb_text)
+    if filt.n_heavy == 0:
+        raise receptor_mod.ReceptorError("No protein atoms found in this structure.")
+    if filt.n_heavy > settings.max_receptor_atoms:
+        raise receptor_mod.ReceptorError(f"Receptor has {filt.n_heavy} atoms after cleaning; the limit is {settings.max_receptor_atoms}.")
+    kept = sorted({m["name"] for m in filt.metals})
+    log("clean", "Kimya (additives list = src/protein/additives.ts)", None,
+        f"waters, crystallisation additives and the bound ligand removed; metals kept: {', '.join(kept) or 'none'}; "
+        f"{filt.n_heavy} heavy atoms" + (f"; cofactors not kept ({', '.join(filt.dropped_cofactors)})" if filt.dropped_cofactors else ""))
+    if filt.dropped_cofactors:
+        warnings.append(
+            "Cofactors (" + ", ".join(filt.dropped_cofactors) + ") are not part of the docked receptor: Meeko has no template for them."
+        )
+
+    # 2. box ---------------------------------------------------------------------------------------
+    if req.get("box"):
+        box = validate_box(req["box"])
+        log("box", "user", None, f"center {box['center']}, size {box['size']}")
+    else:
+        ref = receptor_mod.pick_reference_ligand(filt.het_groups, req.get("cocrystal_ligand"), filt.protein_xyz)
+        if ref is None:
+            raise receptor_mod.ReceptorError(
+                "No box given and no co-crystal ligand found in the structure. Pass `box` or `cocrystal_ligand`."
+            )
+        box = box_from_coords(ref.coords)
+        log("box", "Kimya", None, f"around {ref.label} ({ref.n_heavy} heavy atoms) + 4.5 A per side, clamped 16-26 A: center {box['center']}, size {box['size']}")
+
+    rec_prep = receptor_mod.prepare(filt, job_dir / "receptor", log)
+
+    # 3. ligand -----------------------------------------------------------------------------------
+    progress("preparing ligand")
+    lig = ligand_mod.prepare(req["ligand_smiles"], seed, log, settings.max_smiles)
+
+    # 4. engine -----------------------------------------------------------------------------------
+    zn_in_box = [m for m in filt.metals if m["name"] == "ZN" and contains(box, m["xyz"])]
+    progress("docking")
+    cnn_note = None
+    if engine == "gnina":
+        scoring = "gnina"
+        raw = engines.run_gnina(settings.gnina, rec_prep.pdb_path, lig.sdf, box, seed, exhaustiveness,
+                                settings.cpus, job_dir, settings.gnina_timeout_s)
+        log("dock", "GNINA", gnina_version(settings.gnina), f"CNN rescoring, exhaustiveness {exhaustiveness}, seed {seed}, {len(raw)} poses")
+    elif zn_in_box and autogrid_version(settings.autogrid):
+        scoring = "ad4zn"
+        log("zinc", "Kimya", None, f"{len(zn_in_box)} zinc atom(s) inside the box: AutoDock4Zn scoring")
+        raw = engines.run_ad4zn(rec_prep.pdbqt_path, lig.pdbqt, box, seed, exhaustiveness, settings.cpus,
+                                job_dir, settings.autogrid, log)
+    else:
+        scoring = "vina"
+        if zn_in_box:
+            warnings.append("The box contains zinc but AutoGrid4 is not installed: docked with the plain Vina score, which does not model zinc coordination.")
+        raw = engines.run_vina(rec_prep.pdbqt_path, lig.pdbqt, box, seed, exhaustiveness, settings.cpus)
+        log("dock", "AutoDock Vina", tools.get("vina"), f"vina scoring, exhaustiveness {exhaustiveness}, seed {seed}, {len(raw)} poses")
+    if not raw:
+        raise engines.EngineError("The engine returned no poses.")
+
+    poses = []
+    for i, p in enumerate(raw, 1):
+        entry = {
+            "rank": i,
+            "score_kcal": round(p.score_kcal, 3),
+            "sdf": pose_sdf(p.mol, i, p.score_kcal, {"CNNscore": p.cnn_score, "CNNaffinity": p.cnn_affinity}),
+        }
+        if p.cnn_score is not None:
+            entry["cnn_score"] = round(p.cnn_score, 4)
+        if p.cnn_affinity is not None:
+            entry["cnn_affinity"] = round(p.cnn_affinity, 3)
+        poses.append(entry)
+
+    # 5. interactions -----------------------------------------------------------------------------
+    progress("interactions")
+    inter: list[list[dict]] = []
+    receptor_text = rec_prep.pdb_path.read_text()
+    try:
+        for p in raw[:3]:
+            inter.append(interactions.analyze_pose(receptor_text, p.mol))
+        log("interactions", "PLIP", tools.get("plip"), f"interaction profile for the top {len(inter)} poses")
+    except Exception as e:  # noqa: BLE001 - docking succeeded; report the gap instead of failing the job
+        inter = []
+        warnings.append(f"Interaction analysis (PLIP) failed: {type(e).__name__}: {e}")
+        log("interactions", "PLIP", tools.get("plip"), f"failed: {type(e).__name__}")
+
+    inter += [[] for _ in range(len(poses) - len(inter))]  # interactions[i] belongs to poses[i]; poses beyond the top 3 get []
+
+    # 6. result -----------------------------------------------------------------------------------
+    cits = [
+        _citation("RDKit", tools.get("rdkit"), "rdkit"),
+        _citation("RDKit ETKDGv3", tools.get("rdkit"), "etkdg3"),
+        _citation("Dimorphite-DL", tools.get("dimorphite_dl"), "dimorphite"),
+        _citation("PDBFixer / OpenMM", tools.get("openmm"), "openmm"),
+        _citation("Meeko", tools.get("meeko"), "meeko"),
+        _citation("PLIP", tools.get("plip"), "plip"),
+    ]
+    if rec.get("pdb_id"):
+        cits.append(_citation("RCSB PDB", None, "rcsb"))
+    if engine == "gnina":
+        cits += [_citation("GNINA", gnina_version(settings.gnina), "gnina"), _citation("GNINA 1.0", None, "gnina1")]
+    else:
+        cits += [_citation("AutoDock Vina", tools.get("vina"), "vina"), _citation("AutoDock Vina (original)", None, "vina_orig")]
+        if scoring == "ad4zn":
+            cits += [_citation("AutoDock4Zn", None, "ad4zn"), _citation("AutoGrid4", autogrid_version(settings.autogrid), "autogrid")]
+    if any("MMFF94" in e["tool"] for e in log.entries):
+        cits.append(_citation("MMFF94", None, "mmff94"))
+
+    return {
+        "engine": engine,
+        "scoring": scoring,
+        "poses": poses,
+        "interactions": inter,
+        "prep_log": log.entries,
+        "citations": cits,
+        "box": box,
+        "ligand": {"smiles": lig.smiles_in, "smiles_docked": lig.smiles_docked},
+        "receptor": {"atoms": filt.n_heavy, "metals": kept, "pdb_id": (rec.get("pdb_id") or "").upper() or None},
+        "warnings": warnings,
+    }

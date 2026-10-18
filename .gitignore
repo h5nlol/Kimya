@@ -28,3 +28,12 @@ test-results/
 yarn-debug.log*
 yarn-error.log*
 bench/raw/
+
+# server (Python backend)
+server/.env.local
+server/.venv/
+.venv/
+server/data/
+server/.pytest_cache/
+__pycache__/
+*.pyc

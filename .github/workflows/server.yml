@@ -1,0 +1,48 @@
+# Builds server/ into a Docker image, pushes it to the private Azure registry and
+# updates the Azure Container App. Auth: GitHub OIDC -> Azure federated credential
+# (no stored secrets; trust limited to this repo's main branch, roles scoped to kimya-rg).
+name: server
+
+on:
+  push:
+    branches: [main]
+    paths: ['server/**', '.github/workflows/server.yml']
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AZURE_CLIENT_ID: e954c7d3-17c4-4386-9cfd-3e02164cad1e
+  AZURE_TENANT_ID: ddae73c9-9a65-412b-992c-b9fa87eced5a
+  AZURE_SUBSCRIPTION_ID: 85aa312e-8728-4233-8ae1-75a519efccf7
+  REGISTRY: kimyaacr85aa31
+  IMAGE: kimyaacr85aa31.azurecr.io/kimya-server
+  RG: kimya-rg
+  APP: kimya-server
+
+jobs:
+  build-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ env.AZURE_CLIENT_ID }}
+          tenant-id: ${{ env.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+      - name: Build and push image
+        run: |
+          az acr login -n "$REGISTRY"
+          docker build -t "$IMAGE:${GITHUB_SHA::7}" -t "$IMAGE:latest" server
+          docker push --all-tags "$IMAGE"
+      - name: Update container app (if it exists)
+        run: |
+          az extension add -n containerapp -y
+          if az containerapp show -g "$RG" -n "$APP" -o none 2>/dev/null; then
+            az containerapp update -g "$RG" -n "$APP" --image "$IMAGE:${GITHUB_SHA::7}" -o none
+          else
+            echo "Container app not created yet; image pushed only."
+          fi

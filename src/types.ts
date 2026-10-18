@@ -129,7 +129,7 @@ export type SavedDoc = { id: string; name: string; doc: Doc; updatedAt: number }
 
 /** View › Atom Colors (src/chem/colors.ts). Stored in settings (src/settings.ts). */
 export type ColorScheme = 'cpk' | 'jmol' | 'rasmol' | 'mono';
-export type Settings = { atomColors: ColorScheme; penColor: string /* #rrggbb or 'var(--bond)' (theme ink) */; penWidth: number /* px at 100% zoom */ };
+export type Settings = { atomColors: ColorScheme; penColor: string /* #rrggbb or 'var(--bond)' (theme ink) */; penWidth: number /* px at 100% zoom */; serverUrl: string /* analysis server base URL; '' = offline (browser only) */ };
 
 /** ADME tab (src/chem/adme.ts, src/chem/adme/*). WLOGP = RDKit CrippenClogP (Wildman–Crippen). Formulas and sources: research/adme-v2.md. */
 export type RuleCheck = { name: string; value: number; limit: string; pass: boolean };

@@ -45,6 +45,7 @@ function Dev() {
           doc={doc}
           structure={text ? { text, format: params.get('src') === 'cif' ? 'cif' : 'pdb' } : null}
           coCrystalLigand="MK1"
+          pdbId="1HSG"
           phone={params.get('phone') === '1' ? true : undefined}
           seed={params.has('seed') ? Number(params.get('seed')) : undefined}
           onSelectPose={(p) => { window.__dock!.pose = p; setShown(p?.atoms ?? []); }}

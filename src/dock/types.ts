@@ -93,6 +93,14 @@ export type DockResult = {
   threads: number;
   box: DockingBox;
   profile: DockProfile;
+  /** Set when the run happened on the analysis server (SPEC B1): scoring, CNN scores, PLIP interactions per pose, prep log, citations. */
+  server?: {
+    engine: string; scoring: string;
+    cnn: (number | undefined)[];
+    interactions: import('../net/server').Interaction[][];
+    prepLog: import('../net/server').PrepLogEntry[];
+    citations: import('../net/server').Citation[];
+  };
 };
 
 export type VinaWorkerMsgIn =

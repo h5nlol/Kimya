@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { Dispatch, ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Info as InfoIcon } from 'lucide-react';
 import type { Action, Adme, AdmeRule, AlertHit, Doc, RuleCheck } from '../types';
@@ -7,6 +7,10 @@ import { INFO } from '../chem/adme/sources';
 import { getRDKit } from '../chem/rdkit';
 import { BoiledEgg } from './BoiledEgg';
 import { AdmeRadar } from './AdmeRadar';
+import { AdmeServerResults } from './AdmeServer';
+import { postAdme } from '../net/server';
+import type { AdmeResponse } from '../net/server';
+import { WAKING_TEXT, useServerHealth, whenReady } from '../net/serverHealth';
 
 const neg = (s: string) => s.replace('-', '−');
 const fmt = (n: number, d = 2) => neg(n.toFixed(d));
@@ -204,37 +208,92 @@ function Results({ adme, stale, dispatch, doc }: { adme: Adme; stale: boolean; d
   );
 }
 
-/** ADME tab: Analyze runs RDKit on the current structure; results go stale as soon as the drawing changes. */
+/** ADME tab: Analyze runs RDKit on the current structure; results go stale as soon as the drawing changes.
+ *  With an analysis server set (File > Settings), "Trusted analysis (server)" adds citable values next to the quick local estimate. */
 export function AdmePanel({ doc, dispatch }: { doc: Doc; dispatch: Dispatch<Action> }) {
   const [res, setRes] = useState<{ adme: Adme | null; doc: Doc } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [srv, setSrv] = useState<{ res: AdmeResponse; doc: Doc } | null>(null);
+  const [srvBusy, setSrvBusy] = useState(false);
+  const [srvErr, setSrvErr] = useState<string | null>(null);
+  const health = useServerHealth();
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
-  const run = async () => {
+  const analyzeLocal = async (): Promise<Adme | null> => {
     const snap = doc;
     setBusy(true);
     try {
       await getRDKit();
       await new Promise((r) => setTimeout(r, 0)); // let "Analyzing…" paint before the synchronous matching
-      setRes({ adme: analyzeAdme(snap), doc: snap });
+      const adme = analyzeAdme(snap);
+      setRes({ adme, doc: snap });
+      return adme;
     } catch {
       setRes({ adme: null, doc: snap });
+      return null;
     } finally {
       setBusy(false);
+    }
+  };
+  const run = () => { void analyzeLocal(); };
+
+  const runServer = async () => {
+    const snap = doc;
+    setSrvBusy(true);
+    setSrvErr(null);
+    try {
+      const adme = res && res.doc === doc ? res.adme : await analyzeLocal(); // the canonical SMILES comes from the local analysis
+      if (!adme) throw new Error("This structure can't be analyzed. Check it for valence errors.");
+      await whenReady(health.url);
+      const r = await postAdme(adme.smiles);
+      if (alive.current) setSrv({ res: r, doc: snap });
+    } catch (e) {
+      if (alive.current) setSrvErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (alive.current) setSrvBusy(false);
     }
   };
 
   const empty = doc.atoms.length === 0;
   const stale = !!res && res.doc !== doc;
+  const srvStale = !!srv && srv.doc !== doc;
   const frags = res ? largestFragment(res.doc).count : 1;
+  const hs = health.state.status;
+  const hasServer = !!health.url;
   return (
     <div className="props-body adme">
       <div className="adme-bar">
-        <button type="button" className="btn btn-primary" disabled={empty || busy} onClick={run}>{busy ? 'Analyzing…' : 'Analyze'}</button>
-        {stale && <span className="adme-stale" role="status">Out of date — Analyze again</span>}
+        <button type="button" className="btn btn-primary" disabled={empty || busy} onClick={run}>{busy && !srvBusy ? 'Analyzing…' : 'Analyze'}</button>
+        {hasServer && (
+          <button type="button" className="btn" disabled={empty || busy || srvBusy} onClick={runServer}>
+            {srvBusy ? (hs === 'waking' || hs === 'checking' ? 'Waking the server…' : 'Analyzing on the server…') : 'Trusted analysis (server)'}
+          </button>
+        )}
+        {(stale || srvStale) && <span className="adme-stale" role="status">Out of date — Analyze again</span>}
       </div>
+      {hasServer && (
+        <div className="adme-srvstate" role="status" aria-live="polite">
+          {hs === 'waking' && <p className="props-note">{WAKING_TEXT}</p>}
+          {hs === 'down' && (
+            <p className="props-error">
+              The analysis server is not reachable: {health.state.error}{' '}
+              <button type="button" className="link-btn" onClick={health.recheck}>Retry</button>
+            </p>
+          )}
+        </div>
+      )}
+      {srvErr && (
+        <p className="props-error" role="alert">
+          {srvErr}{' '}
+          <button type="button" className="link-btn" disabled={srvBusy} onClick={runServer}>Retry</button>
+        </p>
+      )}
       {empty && !res && <p className="props-note">Draw a structure, then press Analyze.</p>}
+      {srv && <AdmeServerResults res={srv.res} local={res?.adme ?? null} stale={srvStale} />}
       {res && !res.adme && <p className="props-error">This structure can't be analyzed. Check it for valence errors.</p>}
       {res?.adme && frags > 1 && <p className="props-note">Analyzing the largest structure (1 of {frags})</p>}
+      {res?.adme && hasServer && srv && <h3 className="adme-h">Quick estimate (in browser)</h3>}
       {res?.adme && <Results key={res.adme.smiles} adme={res.adme} stale={stale} dispatch={dispatch} doc={doc} />}
       <p className="adme-caption">Computed in your browser with RDKit from published formulas. Rule-of-thumb filters, not verdicts.</p>
     </div>

@@ -259,6 +259,7 @@ export function ProteinPanel({ phone, active, doc, onLoaded, onInsertSmiles, onS
                 structure={dockReady ? { text: dockReady, format: 'cif' } : null}
                 {...(coComp ? { coCrystalLigand: coComp } : {})}
                 phone={phone}
+                pdbId={loaded.id}
                 onSelectPose={(p) => { setPose(p ? p.atoms : null); const r = dockRes.current; setHbonds(p && r && p === r.poses[0] ? r.hBonds.map((h) => ({ a: h.donorPos, b: h.acceptorPos })) : null); }}
                 onResult={(r) => { dockRes.current = r; }}
                 onShowEntry={setPose}

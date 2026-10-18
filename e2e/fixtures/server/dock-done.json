@@ -1,0 +1,86 @@
+{
+  "status": "done",
+  "result": {
+    "engine": "vina",
+    "scoring": "vina",
+    "poses": [
+      {
+        "rank": 1,
+        "score_kcal": -9.1,
+        "sdf": "\n  fixture\n\n  4  3  0  0  0  0  0  0  0  0999 V2000\n    1.0000    2.0000    3.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n    2.5000    2.0000    3.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n    3.2000    3.0000    3.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n    1.0000    3.0000    3.0000 H   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\n  1  4  1  0\nM  END\n$$$$\n"
+      },
+      {
+        "rank": 2,
+        "score_kcal": -8.7,
+        "sdf": "\n  fixture\n\n  4  3  0  0  0  0  0  0  0  0999 V2000\n    1.0000    2.0000    3.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n    2.5000    2.0000    3.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n    3.2000    3.0000    3.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n    1.0000    3.0000    3.0000 H   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\n  1  4  1  0\nM  END\n$$$$\n"
+      },
+      {
+        "rank": 3,
+        "score_kcal": -8.3,
+        "sdf": "\n  fixture\n\n  4  3  0  0  0  0  0  0  0  0999 V2000\n    1.0000    2.0000    3.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n    2.5000    2.0000    3.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n    3.2000    3.0000    3.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n    1.0000    3.0000    3.0000 H   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\n  1  4  1  0\nM  END\n$$$$\n"
+      }
+    ],
+    "interactions": [
+      [
+        {
+          "type": "hydrogen_bond",
+          "residue": "ASP25",
+          "chain": "A",
+          "distance": 2.91,
+          "ligand_atoms": [
+            "O1"
+          ]
+        },
+        {
+          "type": "hydrophobic_contact",
+          "residue": "ILE50",
+          "chain": "B",
+          "distance": 3.74,
+          "ligand_atoms": [
+            "C1"
+          ]
+        }
+      ],
+      [
+        {
+          "type": "hydrogen_bond",
+          "residue": "GLY27",
+          "chain": "A",
+          "distance": 3.05
+        }
+      ],
+      []
+    ],
+    "prep_log": [
+      {
+        "step": "Receptor fetched from RCSB",
+        "tool": "RCSB PDB",
+        "version": "2026-10",
+        "detail": "1HSG"
+      },
+      {
+        "step": "Protonation at pH 7.4",
+        "tool": "PDBFixer",
+        "version": "1.10"
+      },
+      {
+        "step": "Ligand major species at pH 7.4",
+        "tool": "Dimorphite-DL",
+        "version": "2.0.1"
+      },
+      {
+        "step": "Docking",
+        "tool": "AutoDock Vina",
+        "version": "1.2.7",
+        "detail": "seed 42, exhaustiveness 8"
+      }
+    ],
+    "citations": [
+      {
+        "tool": "AutoDock Vina",
+        "citation": "Eberhardt J. et al. J Chem Inf Model 2021, 61, 3891.",
+        "doi": "10.1021/acs.jcim.1c00203"
+      }
+    ]
+  }
+}
