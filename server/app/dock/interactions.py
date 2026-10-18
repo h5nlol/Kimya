@@ -14,6 +14,21 @@ from rdkit import Chem
 LIG_RESNAME, LIG_CHAIN = "LIG", "Z"
 
 
+def patch_openbabel_iterators() -> int:
+    """openbabel-wheel (manylinux 3.1.1.23) aborts the whole process with `terminate called after throwing an instance of
+    'swig::stop_iteration'` whenever a SWIG std::vector proxy is iterated with `for` (the C++ exception that ends the SWIG iterator
+    is not caught). `openbabel.pybel` does that at import time (plugin lists), so `import plip` killed the server.
+    Iterating by index (len + __getitem__, plain Python IndexError semantics) avoids the SWIG iterator."""
+    from openbabel import openbabel as ob
+
+    n = 0
+    for cls in vars(ob).values():
+        if isinstance(cls, type) and callable(getattr(cls, "iterator", None)) and hasattr(cls, "__len__") and hasattr(cls, "__getitem__"):
+            cls.__iter__ = lambda self: (self[i] for i in range(len(self)))
+            n += 1
+    return n
+
+
 def _xyz(a: Any) -> list[float] | None:
     try:
         c = a.coords if hasattr(a, "coords") else a
@@ -101,6 +116,7 @@ def _collect(site: Any, n_rec: int) -> list[dict]:
 
 def analyze_pose(receptor_pdb: str, pose_mol: Chem.Mol) -> list[dict]:
     """PLIP interaction list for one pose (pose_mol has hydrogens and 3D coordinates)."""
+    patch_openbabel_iterators()
     from plip.structure.preparation import PDBComplex
 
     text, n_rec = complex_pdb(receptor_pdb, pose_mol)
