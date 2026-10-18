@@ -20,6 +20,19 @@ def _bool(name: str, default: bool) -> bool:
     return v.strip().lower() in ("1", "true", "yes", "on")
 
 
+def available_cpus() -> int:
+    """CPUs this container may use: the cgroup quota (Azure / Docker --cpus) if set, else the affinity mask.
+    os.cpu_count() reports the host's cores, which made Vina start far more threads than the 2 vCPU it gets."""
+    n = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    try:
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()[:2]
+        if quota != "max":
+            n = min(n, max(1, -(-int(quota) // int(period))))
+    except (OSError, ValueError):
+        pass
+    return n
+
+
 @dataclass
 class Settings:
     data_dir: Path = field(default_factory=lambda: Path(os.environ.get("KIMYA_DATA_DIR", "data")).resolve())
@@ -27,7 +40,7 @@ class Settings:
         default_factory=lambda: [o.strip() for o in os.environ.get("KIMYA_ORIGINS", "").split(",") if o.strip()]
     )
     workers: int = field(default_factory=lambda: max(1, _int("KIMYA_WORKERS", 1)))
-    cpus: int = field(default_factory=lambda: max(1, _int("KIMYA_CPUS", os.cpu_count() or 1)))
+    cpus: int = field(default_factory=lambda: max(1, _int("KIMYA_CPUS", available_cpus())))
     adme_per_min: int = field(default_factory=lambda: _int("KIMYA_ADME_PER_MIN", 30))
     dock_per_hour: int = field(default_factory=lambda: _int("KIMYA_DOCK_PER_HOUR", 6))
     # Number of reverse proxies in front of the app (HF Spaces = 1). The client IP is the

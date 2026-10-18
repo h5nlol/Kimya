@@ -127,7 +127,7 @@ from Dimorphite-DL, so a sulfonamide such as acetazolamide is docked neutral.
 |---|---|---|
 | `KIMYA_ORIGINS` | empty | extra allowed CORS origins, comma separated (the production domain) |
 | `KIMYA_WORKERS` | 1 | parallel docking jobs |
-| `KIMYA_CPUS` | all cores | CPU threads per docking job |
+| `KIMYA_CPUS` | cores the container may use (cgroup quota) | CPU threads per docking job |
 | `KIMYA_ADME_PER_MIN` | 30 | `/adme` requests per IP per minute |
 | `KIMYA_DOCK_PER_HOUR` | 6 | new docking jobs per IP per hour |
 | `KIMYA_CLIENT_IP_HEADER` | `x-kimya-client-ip` | header that carries the real client IP (set by our own proxy) |

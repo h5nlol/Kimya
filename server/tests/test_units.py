@@ -1,4 +1,5 @@
 """Fast, offline tests: cache key, box, rate limit, parsers, GPF, jobs."""
+import sys
 import time
 from pathlib import Path
 
@@ -149,3 +150,25 @@ def test_gnina_command_has_explicit_box_and_cpu_only():
     cmd = engines.gnina_command("gnina", Path("r.pdb"), Path("l.sdf"), Path("o.sdf"), {"center": [1, 2, 3], "size": [20, 20, 20]}, 42, 8, 2)
     assert "--no_gpu" in cmd and cmd[cmd.index("--seed") + 1] == "42" and cmd[cmd.index("--center_y") + 1] == "2.000"
     assert cmd[cmd.index("--cnn_scoring") + 1] == "rescore"
+
+
+def test_isolated_worker_reports_a_user_error(tmp_path):
+    from app.dock import isolated
+
+    stages = []
+    req = {"receptor": {"pdb_text": "REMARK nothing here\n"}, "ligand_smiles": "CCO"}
+    with pytest.raises(isolated.JobFailed, match="No protein atoms"):
+        isolated.run_isolated(req, tmp_path / "a", stages.append)
+    assert stages[:2] == ["fetching receptor", "preparing receptor"]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="exit by signal is POSIX")
+def test_isolated_worker_survives_a_native_crash(tmp_path, monkeypatch):
+    from app.dock import isolated
+
+    req = {"receptor": {"pdb_text": "REMARK nothing here\n"}, "ligand_smiles": "CCO"}
+    # a worker that dies from a signal: the student gets a clean sentence, the server lives on
+    real = isolated.subprocess.Popen
+    monkeypatch.setattr(isolated.subprocess, "Popen", lambda cmd, **kw: real([sys.executable, "-c", "import os, signal; os.abort()"], **kw))
+    with pytest.raises(isolated.JobFailed, match="stopped unexpectedly .signal SIGABRT"):
+        isolated.run_isolated(req, tmp_path / "b", lambda s: None)

@@ -18,7 +18,7 @@ from .auth import key_matches
 from .config import LOCAL_ORIGINS, VERCEL_ORIGIN_REGEX, Settings
 from .db import Store, cache_key
 from .dock import jobs as jobs_mod
-from .dock import pipeline
+from .dock.isolated import JobFailed, run_isolated
 from .dock.box import validate_box
 from .dock.engines import EngineError
 from .dock.ligand import LigandError
@@ -30,7 +30,7 @@ from .versions import all_tools, autogrid_version, gnina_version, python_tools
 
 log = logging.getLogger("kimya")
 
-jobs_mod.register_user_errors(ReceptorError, LigandError, EngineError, FetchError, chem.InputError)
+jobs_mod.register_user_errors(ReceptorError, LigandError, EngineError, FetchError, chem.InputError, JobFailed)
 
 
 # ---- request models ------------------------------------------------------------------------------
@@ -95,7 +95,7 @@ def create_app(
     compute = adme_compute or adme_service.compute
 
     def real_runner(req: dict, job_dir: Path, progress: Callable[[str], None]) -> dict:
-        return pipeline.run(req, job_dir, settings, progress)
+        return run_isolated(req, job_dir, progress)  # own process: a native crash or OOM cannot take the server down
 
     manager = jobs_mod.JobManager(store, runner or real_runner, settings.work_dir, settings.workers)
 
