@@ -61,7 +61,8 @@ class DockRequest(BaseModel):
     cocrystal_ligand: str | None = Field(default=None, max_length=5)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
     exhaustiveness: int = Field(default=8, ge=1, le=32)
-    engine: Literal["vina", "gnina"] = "vina"
+    # "auto" = GNINA when it is installed (AutoDock4Zn instead where the box holds zinc), else Vina. See server/README.md.
+    engine: Literal["auto", "vina", "gnina"] = "auto"
 
 
 # ---- helpers -------------------------------------------------------------------------------------
@@ -70,7 +71,7 @@ def dock_versions(settings: Settings) -> dict[str, str]:
     v = {k: t.get(k, "") for k in ("rdkit", "dimorphite_dl", "meeko", "vina", "plip", "pdbfixer", "openmm")}
     v["gnina"] = gnina_version(settings.gnina) or ""
     v["autogrid4"] = autogrid_version(settings.autogrid) or ""
-    v["schema"] = "1"
+    v["schema"] = "2"   # 2: cofactors kept in the receptor, GNINA ranked by CNN pose score, engine "auto"
     return v
 
 
@@ -165,7 +166,11 @@ def create_app(
                 raise HTTPException(422, "receptor.pdb_text has no ATOM/HETATM records.")
             if n > settings.max_receptor_atoms:
                 raise HTTPException(422, f"Receptor has {n} atoms; the limit is {settings.max_receptor_atoms}.")
-        if not avail().get(body.engine):
+        have = avail()
+        if body.engine == "auto":
+            if not (have.get("vina") or have.get("gnina")):
+                raise HTTPException(503, "No docking engine is available on this server.")
+        elif not have.get(body.engine):
             name = {"vina": "AutoDock Vina", "gnina": "GNINA"}[body.engine]
             raise HTTPException(503, f"{name} is not available on this server.")
 

@@ -94,6 +94,21 @@ def test_pick_reference_ligand_prefers_buried_copy_and_skips_additives():
         pick_reference_ligand(f.het_groups, "XYZ", f.protein_xyz)
 
 
+def test_cofactors_near_the_box_are_kept_except_the_ligand_itself():
+    from app.dock.receptor import cofactor_block, meeko_templatable, select_cofactors
+
+    f = filter_structure(PDB)
+    ref = pick_reference_ligand(f.het_groups, "LIG", f.protein_xyz)
+    near = {"center": [8.0, 0.0, 0.0], "size": [16.0, 16.0, 16.0]}
+    far = {"center": [80.0, 0.0, 0.0], "size": [16.0, 16.0, 16.0]}
+    assert [g.comp for g in select_cofactors(f.het_groups, ref, near)] == ["HEM"]   # HEM at (5,5,5); GOL is an additive, LIG is the ligand
+    assert select_cofactors(f.het_groups, ref, far) == []
+    hem = select_cofactors(f.het_groups, ref, near)
+    assert not meeko_templatable(hem[0])                                            # Fe: GNINA only
+    blk = cofactor_block(hem, 100).splitlines()
+    assert blk[0].startswith("HETATM  100 ") and blk[0][17:20] == "HEM" and blk[0][76:78] == "Fe" and blk[-1] == "TER"
+
+
 def test_count_atoms_ignores_waters():
     assert count_atoms(PDB) == len([l for l in PDB.splitlines() if l.startswith(("ATOM", "HETATM")) and "HOH" not in l])
 

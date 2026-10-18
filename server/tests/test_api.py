@@ -157,7 +157,24 @@ def test_dock_queue_runs_and_returns_result():
         assert set(j) >= {"job_id", "status"} and j["status"] in ("queued", "running", "done")
         done = wait_done(c, j["job_id"])
     assert done["status"] == "done" and done["result"] == {"engine": "vina", "poses": []}
-    assert seen[0]["seed"] == 42 and seen[0]["exhaustiveness"] == 8 and seen[0]["engine"] == "vina"
+    assert seen[0]["seed"] == 42 and seen[0]["exhaustiveness"] == 8 and seen[0]["engine"] == "auto"
+
+
+def test_dock_rate_limit_comes_from_kimya_dock_per_hour(monkeypatch):
+    assert Settings().dock_per_hour == 6                       # default
+    monkeypatch.setenv("KIMYA_DOCK_PER_HOUR", "40")
+    assert Settings().dock_per_hour == 40
+    monkeypatch.setenv("KIMYA_DOCK_PER_HOUR", "not a number")
+    assert Settings().dock_per_hour == 6
+
+
+def test_dock_engine_auto_needs_any_engine():
+    s = Settings(warm_admet=False, api_key="")
+    for avail, code in (({"vina": False, "gnina": False}, 503), ({"vina": False, "gnina": True}, 200)):
+        app = create_app(s, store=Store(":memory:"), runner=lambda r, d, p: {"ok": True}, availability=lambda a=avail: a, adme_compute=fake_adme)
+        with TestClient(app) as c:
+            assert c.post("/dock", json=GOOD).status_code == code
+            assert c.post("/dock", json={**GOOD, "engine": "vina"}).status_code == (200 if avail["vina"] else 503)
 
 
 def test_dock_identical_job_is_deduplicated_and_not_rate_limited():

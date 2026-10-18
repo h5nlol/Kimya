@@ -29,6 +29,7 @@ class HetGroup:
     resnum: int
     icode: str
     coords: list[tuple[float, float, float]] = field(default_factory=list)
+    lines: list[str] = field(default_factory=list)   # the (altloc-resolved) heavy-atom records; used for cofactors
 
     @property
     def n_heavy(self) -> int:
@@ -120,6 +121,7 @@ def filter_structure(pdb_text: str, keep_comp_as_residue: frozenset[str] | None 
         gk = (comp, chain, resnum, icode)
         g = groups.setdefault(gk, HetGroup(comp, chain, resnum, icode))
         g.coords.append(xyz)
+        g.lines.append(line)
         if is_cofactor(comp) and comp not in dropped_cof:
             dropped_cof.append(comp)
 
@@ -233,20 +235,66 @@ def _misplaced_oxt(topology, positions) -> list:
     return out
 
 
+def select_cofactors(groups: list[HetGroup], ref: HetGroup | None, box: dict, margin: float = 8.0) -> list[HetGroup]:
+    """Cofactors (heme, NAD(P)(H), FAD, SAM, ATP ...) that stay in the receptor: every cofactor group with an atom within
+    `margin` A of the box, except the group the box was built around (that one is the ligand being redocked)."""
+    from .box import contains
+
+    out = []
+    for g in groups:
+        if not is_cofactor(g.comp) or not g.lines:
+            continue
+        if ref is not None and (g.comp, g.chain, g.resnum, g.icode) == (ref.comp, ref.chain, ref.resnum, ref.icode):
+            continue
+        if any(contains(box, xyz, margin) for xyz in g.coords):
+            out.append(g)
+    return out
+
+
+# Elements Meeko can template from the PDB Chemical Component Dictionary. It has no support for a metal centre (heme, Fe-S, chlorin).
+_MEEKO_ELEMENTS = frozenset({"C", "N", "O", "S", "P", "H", "F", "CL", "BR", "I", "B", "SE"})
+
+
+def meeko_templatable(g: HetGroup) -> bool:
+    return all(_element(l).upper() in _MEEKO_ELEMENTS for l in g.lines)
+
+
+def cofactor_block(groups: list[HetGroup], first_serial: int) -> str:
+    """The cofactors as plain HETATM records (crystal coordinates, no hydrogens), serials continuing the receptor's."""
+    out, serial = [], first_serial
+    for g in groups:
+        for l in g.lines:
+            el = _element(l).capitalize()
+            out.append(f"HETATM{serial:5d}" + l[11:54] + "  1.00  0.00" + " " * 10 + f"{el:>2s}")
+            serial += 1
+        out.append("TER")
+    return "\n".join(out) + "\n"
+
+
 @dataclass
 class Prepared:
-    pdb_path: Path          # prepared receptor with hydrogens (PLIP, GNINA, viewers)
-    pdbqt_path: Path        # Meeko rigid receptor
+    pdb_path: Path          # protein (+ kept metals) with hydrogens: PLIP, viewers
+    pdbqt_path: Path        # Meeko rigid receptor (with the cofactors Meeko could template, when they were asked for)
     meeko_notes: str = ""
+    dock_pdb_path: Path | None = None   # pdb_path + every kept cofactor as HETATM (what GNINA reads; no Meeko template needed)
+    cofactors: list[str] = field(default_factory=list)          # labels of the cofactors in dock_pdb_path
+    cofactors_pdbqt: list[str] = field(default_factory=list)    # labels of the cofactors in pdbqt_path
 
 
-def prepare(filtered: Filtered, workdir: Path, log, seed: int = 42) -> Prepared:
+def prepare(filtered: Filtered, workdir: Path, log, seed: int = 42, cofactors: list[HetGroup] | None = None,
+            cofactors_in_pdbqt: bool = False) -> Prepared:
     """PDBFixer + OpenMM hydrogens + Meeko. `log(step, tool, version, detail)` records each step.
 
     OpenMM's Modeller.addHydrogens (no force field) starts hydrogens at random positions and relaxes them with a crude model, and
     PDBFixer places missing atoms with a random seed. Both are seeded from the job seed, so the same job gives the same receptor;
     when Meeko still cannot template a residue because a hydrogen landed on top of a neighbour (about 1 run in 4 on large entries),
-    hydrogens are placed again with the next seed (up to 5 attempts) and the log says so."""
+    hydrogens are placed again with the next seed (up to 5 attempts) and the log says so.
+
+    Cofactors (`cofactors`, see select_cofactors) never go through PDBFixer / OpenMM (no templates). They are appended as HETATM records
+    to a second PDB (dock_pdb_path) that GNINA reads directly. With `cofactors_in_pdbqt` (Vina / AutoDock4Zn) Meeko is also run on the protein +
+    cofactors: Meeko 0.8 builds a residue template for each unknown, non-covalent hetero group from the PDB Chemical Component
+    Dictionary (hydrogens and Gasteiger charges included). It cannot do metal centres (heme), so those stay out of the PDBQT; if Meeko
+    fails on the rest, the PDBQT stays protein-only. Both outcomes are logged."""
     import random
 
     from openmm import app, unit
@@ -292,7 +340,40 @@ def prepare(filtered: Filtered, workdir: Path, log, seed: int = 42) -> Prepared:
             if attempt == 4:
                 raise
     log("pdbqt", "Meeko mk_prepare_receptor", tools.get("meeko"), "receptor converted to AutoDock atom types and charges" + (f" ({notes})" if notes else ""))
-    return Prepared(prepared, pdbqt, notes)
+
+    prep = Prepared(prepared, pdbqt, notes)
+    cofactors = list(cofactors or [])
+    if cofactors:
+        rec_lines = [l for l in prepared.read_text().splitlines() if l.startswith(("ATOM", "HETATM"))]
+        n_atoms = len(rec_lines)
+        dock_pdb = workdir / "receptor_h_cofactors.pdb"
+        dock_pdb.write_text("\n".join(rec_lines) + "\nTER\n" + cofactor_block(cofactors, n_atoms + 2) + "END\n")
+        prep.dock_pdb_path = dock_pdb
+        prep.cofactors = [g.label for g in cofactors]
+        log("cofactors", "Kimya", None,
+            f"kept in the receptor as crystal HETATM records (no hydrogens added): {', '.join(prep.cofactors)}")
+        if cofactors_in_pdbqt:
+            ok = [g for g in cofactors if meeko_templatable(g)]
+            skipped = [g.label for g in cofactors if g not in ok]
+            if ok:
+                cof_pdb = workdir / "receptor_h_meeko_cofactors.pdb"
+                cof_pdb.write_text("\n".join(rec_lines) + "\nTER\n" + cofactor_block(ok, n_atoms + 2) + "END\n")
+                cof_pdbqt = workdir / "receptor_cofactors.pdbqt"
+                try:
+                    run_meeko_receptor(cof_pdb, cof_pdbqt)  # same --delete_bad_res fallback as for the protein alone
+                    present = {l[17:20].strip() for l in cof_pdbqt.read_text().splitlines() if l.startswith(("ATOM", "HETATM"))}
+                    got = [g for g in ok if g.comp in present]   # Meeko deletes a hetero group it cannot template instead of failing
+                    skipped += [g.label for g in ok if g not in got]
+                    if got:
+                        prep.pdbqt_path, prep.cofactors_pdbqt = cof_pdbqt, [g.label for g in got]
+                        log("pdbqt", "Meeko mk_prepare_receptor", tools.get("meeko"),
+                            f"cofactors templated from the PDB Chemical Component Dictionary (hydrogens + Gasteiger charges): {', '.join(prep.cofactors_pdbqt)}")
+                except (ReceptorError, subprocess.SubprocessError, OSError) as e:
+                    skipped += [g.label for g in ok]
+                    log("pdbqt", "Meeko mk_prepare_receptor", tools.get("meeko"), f"cofactors left out of the PDBQT, Meeko failed: {str(e)[-160:]}")
+            if skipped:
+                log("pdbqt", "Kimya", None, f"not in the Vina receptor (no Meeko template: metal centre, or the template could not be built): {', '.join(sorted(set(skipped)))}")
+    return prep
 
 
 def run_meeko_receptor(pdb: Path, out_pdbqt: Path) -> str:

@@ -40,19 +40,21 @@ jobs:
           docker run -d --name smoke -p 7860:7860 --cpus 2 --memory 4g --memory-swap 4g "$IMAGE:${GITHUB_SHA::7}"
           ok=0
           for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:7860/health; then ok=1; break; fi
+            if curl -fsS http://127.0.0.1:7860/health > /tmp/health.json; then ok=1; break; fi
             sleep 5
           done
+          cat /tmp/health.json; echo
+          jq -e '.tools.gnina and .tools.vina and .tools.autogrid4' /tmp/health.json > /dev/null || { echo "gnina, vina or autogrid4 missing from /health"; ok=0; }
           echo; echo "--- container log ---"; docker logs smoke 2>&1 | tail -80
           docker inspect smoke --format 'status={{.State.Status}} oom={{.State.OOMKilled}} exit={{.State.ExitCode}}'
           [ "$ok" = 1 ]
-      - name: Dock smoke (MK1 into 1HSG, deploy gate)
+      - name: Dock smoke (MK1 into 1HSG with the default engine = GNINA, deploy gate)
         timeout-minutes: 6
         run: |
           # Same limits as Azure (2 vCPU / 4 GiB, no swap). Prints memory, OOMKilled and the container log, then fails on a crash or RMSD > 2 A.
           docker exec smoke python -c "import os; print('cpu_count', os.cpu_count(), 'affinity', len(os.sched_getaffinity(0)))"
           MK1='CC(C)(C)NC(=O)[C@@H]1CN(CCN1C[C@H](C[C@@H](Cc2ccccc2)C(=O)N[C@@H]3[C@@H](Cc4ccccc34)O)O)Cc5cccnc5'
-          jq -n --arg s "$MK1" '{receptor:{pdb_id:"1HSG"},ligand_smiles:$s,cocrystal_ligand:"MK1",seed:42,exhaustiveness:8,engine:"vina"}' > /tmp/dock_req.json
+          jq -n --arg s "$MK1" '{receptor:{pdb_id:"1HSG"},ligand_smiles:$s,cocrystal_ligand:"MK1",seed:42,exhaustiveness:8}' > /tmp/dock_req.json   # no engine: the server default (GNINA)
           JOB=$(curl -fsS -X POST -H 'Content-Type: application/json' -d @/tmp/dock_req.json http://127.0.0.1:7860/dock | jq -r .job_id)
           echo "job $JOB"
           start=$(date +%s); status=""; last=""
@@ -73,7 +75,7 @@ jobs:
           [ "$status" = done ] || { echo "Dock job did not finish: $(jq -c . /tmp/dock_poll.json 2>/dev/null | head -c 600)"; exit 1; }
           jq .result /tmp/dock_poll.json > /tmp/dock_result.json
           docker cp /tmp/dock_result.json smoke:/tmp/dock_result.json
-          docker exec -i smoke python - < server/ci/dock_check.py
+          docker exec -i smoke python - gnina < server/ci/dock_check.py
       - name: Push image
         run: |
           az acr login -n "$REGISTRY"

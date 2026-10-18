@@ -61,7 +61,7 @@ def run(
     log = PrepLog()
     warnings: list[str] = []
     tools = python_tools()
-    engine = req.get("engine", "vina")
+    engine = req.get("engine") or "auto"
     seed = int(req.get("seed", 42))
     exhaustiveness = int(req.get("exhaustiveness", 8))
     job_dir.mkdir(parents=True, exist_ok=True)
@@ -81,6 +81,7 @@ def run(
         raise receptor_mod.ReceptorError("No protein atoms found in this structure.")
 
     # 2. box ---------------------------------------------------------------------------------------
+    ref = None
     if req.get("box"):
         box = validate_box(req["box"])
         log("box", "user", None, f"center {box['center']}, size {box['size']}")
@@ -105,27 +106,43 @@ def run(
     kept = sorted({m["name"] for m in filt.metals})
     log("clean", "Kimya (additives list = src/protein/additives.ts)", None,
         f"waters, crystallisation additives and the bound ligand removed; metals kept: {', '.join(kept) or 'none'}; "
-        f"{filt.n_heavy} heavy atoms" + (f"; cofactors not kept ({', '.join(filt.dropped_cofactors)})" if filt.dropped_cofactors else ""))
-    if filt.dropped_cofactors:
-        warnings.append(
-            "Cofactors (" + ", ".join(filt.dropped_cofactors) + ") are not part of the docked receptor: Meeko has no template for them."
-        )
+        f"{filt.n_heavy} heavy atoms")
+    cofactors = receptor_mod.select_cofactors(filt.het_groups, ref, box)
+    far = sorted(set(filt.dropped_cofactors) - {g.comp for g in cofactors})
+    if far:
+        log("clean", "Kimya", None, f"cofactors elsewhere in the entry (not within 8 A of the box) ignored: {', '.join(far)}")
 
-    rec_prep = receptor_mod.prepare(filt, job_dir / "receptor", log, seed)
+    # Engine. "auto" (the default): GNINA, except where the box holds zinc: there AutoDock4Zn (the AutoDock-Vina project's own
+    # procedure for zinc metalloproteins; GNINA documents none), and plain Vina if GNINA is not installed.
+    zn_in_box = [m for m in filt.metals if m["name"] == "ZN" and contains(box, m["xyz"])]
+    have_gnina = gnina_version(settings.gnina) is not None
+    if engine == "auto":
+        engine = "vina" if (zn_in_box and autogrid_version(settings.autogrid)) or not have_gnina else "gnina"
+        log("engine", "Kimya", None, f"engine not chosen by the caller: {engine}" + (" (zinc in the box: AutoDock4Zn)" if zn_in_box and engine == "vina" else ""))
+    if engine == "gnina" and zn_in_box:
+        warnings.append("The box contains zinc. GNINA's CNN knows zinc atoms but there is no AutoDock4Zn-style coordination term in its search; "
+                        "engine \"vina\" would use AutoDock4Zn.")
+
+    rec_prep = receptor_mod.prepare(filt, job_dir / "receptor", log, seed, cofactors, cofactors_in_pdbqt=engine != "gnina")
+    if rec_prep.cofactors and engine != "gnina":
+        lost = [c for c in rec_prep.cofactors if c not in rec_prep.cofactors_pdbqt]
+        if lost:
+            warnings.append("Cofactor(s) " + ", ".join(lost) + " could not be put into the Vina receptor (Meeko has no template for metal centres such as heme); "
+                            "they were left out. GNINA keeps them.")
 
     # 3. ligand -----------------------------------------------------------------------------------
     progress("preparing ligand")
     lig = ligand_mod.prepare(req["ligand_smiles"], seed, log, settings.max_smiles)
 
     # 4. engine -----------------------------------------------------------------------------------
-    zn_in_box = [m for m in filt.metals if m["name"] == "ZN" and contains(box, m["xyz"])]
     progress("docking")
     cnn_note = None
     if engine == "gnina":
         scoring = "gnina"
-        raw = engines.run_gnina(settings.gnina, rec_prep.pdb_path, lig.sdf, box, seed, exhaustiveness,
+        raw = engines.run_gnina(settings.gnina, rec_prep.dock_pdb_path or rec_prep.pdb_path, lig.sdf, box, seed, exhaustiveness,
                                 settings.cpus, job_dir, settings.gnina_timeout_s)
-        log("dock", "GNINA", gnina_version(settings.gnina), f"CNN rescoring, exhaustiveness {exhaustiveness}, seed {seed}, {len(raw)} poses")
+        log("dock", "GNINA", gnina_version(settings.gnina),
+            f"Vina-style search, CNN rescoring (default ensemble), exhaustiveness {exhaustiveness}, seed {seed}, {len(raw)} poses ranked by CNN pose score")
     elif zn_in_box and autogrid_version(settings.autogrid):
         scoring = "ad4zn"
         log("zinc", "Kimya", None, f"{len(zn_in_box)} zinc atom(s) inside the box: AutoDock4Zn scoring")
@@ -150,7 +167,8 @@ def run(
         if p.cnn_score is not None:
             entry["cnn_score"] = round(p.cnn_score, 4)
         if p.cnn_affinity is not None:
-            entry["cnn_affinity"] = round(p.cnn_affinity, 3)
+            entry["cnn_affinity"] = round(p.cnn_affinity, 3)                    # pKd-like units, as GNINA reports it
+            entry["cnn_affinity_kcal"] = round(-engines.KCAL_PER_PK * p.cnn_affinity, 3)  # the same as a free energy
         poses.append(entry)
 
     # 5. interactions -----------------------------------------------------------------------------
@@ -180,7 +198,8 @@ def run(
     if rec.get("pdb_id"):
         cits.append(_citation("RCSB PDB", None, "rcsb"))
     if engine == "gnina":
-        cits += [_citation("GNINA", gnina_version(settings.gnina), "gnina"), _citation("GNINA 1.0", None, "gnina1")]
+        cits += [_citation("GNINA", gnina_version(settings.gnina), "gnina"), _citation("GNINA 1.0", None, "gnina1"),
+                 _citation("AutoDock Vina (original)", None, "vina_orig")]
     else:
         cits += [_citation("AutoDock Vina", tools.get("vina"), "vina"), _citation("AutoDock Vina (original)", None, "vina_orig")]
         if scoring == "ad4zn":

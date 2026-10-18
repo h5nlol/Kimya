@@ -118,7 +118,7 @@ def test_pipeline_plumbing_with_a_fake_engine(tmp_path, monkeypatch):
 
     monkeypatch.setattr(engines, "run_vina", fake_vina)
     steps = []
-    res = pipeline.run({"receptor": {"pdb_id": "1HSG"}, "ligand_smiles": "CC(C)Cc1ccc(cc1)C(C)C(=O)O", "cocrystal_ligand": "MK1"},
+    res = pipeline.run({"receptor": {"pdb_id": "1HSG"}, "ligand_smiles": "CC(C)Cc1ccc(cc1)C(C)C(=O)O", "cocrystal_ligand": "MK1", "engine": "vina"},
                        tmp_path / "job", Settings(), steps.append)
     assert steps[:4] == ["fetching receptor", "preparing receptor", "preparing ligand", "docking"]
     assert res["scoring"] == "vina" and res["box"]["size"] == [23.9, 19.2, 17.6]
@@ -128,6 +128,33 @@ def test_pipeline_plumbing_with_a_fake_engine(tmp_path, monkeypatch):
     assert {"Meeko", "PLIP", "AutoDock Vina"} <= {c["tool"] for c in res["citations"]}
     assert all({"tool", "citation", "doi", "url"} <= set(c) for c in res["citations"])
     assert len(res["interactions"]) == len(res["poses"])
+
+
+@pytest.mark.network
+def test_cofactors_stay_in_the_receptor(tmp_path, monkeypatch):
+    """1U72 (methotrexate + NADPH) and 1EQG (ibuprofen + heme), fake engine. The GNINA receptor holds the cofactor as crystal HETATM
+    records; Meeko puts NADPH (not heme: metal centre) into the Vina PDBQT, using the template it builds from the PDB Chemical Component Dictionary."""
+    from app.dock import engines, ligand
+
+    seen = {}
+
+    def fake_vina(rec, lig_pdbqt, box, seed, ex, cpus):
+        seen["pdbqt"] = rec.read_text()
+        return [engines.RawPose(-7.5, ligand.prepare("CC(C)Cc1ccc(cc1)C(C)C(=O)O", seed, lambda *a: None).mol)]
+
+    monkeypatch.setattr(engines, "run_vina", fake_vina)
+    res = pipeline.run({"receptor": {"pdb_id": "1U72"}, "ligand_smiles": "CC(C)Cc1ccc(cc1)C(C)C(=O)O", "cocrystal_ligand": "MTX", "engine": "vina"},
+                       tmp_path / "job", Settings())
+    log = " ".join(e["detail"] for e in res["prep_log"] if e["step"] in ("cofactors", "pdbqt"))
+    assert "NDP" in log and "templated from the PDB Chemical Component Dictionary" in log
+    assert " NDP " in seen["pdbqt"] and " MTX " not in seen["pdbqt"]            # NADPH is part of the Vina receptor, the ligand is not
+    hetatm = (tmp_path / "job" / "receptor" / "receptor_h_cofactors.pdb").read_text()
+    assert "NDP" in hetatm and "MTX" not in hetatm
+
+    res = pipeline.run({"receptor": {"pdb_id": "1EQG"}, "ligand_smiles": "CC(C)Cc1ccc(cc1)C(C)C(=O)O", "cocrystal_ligand": "IBP", "engine": "vina"},
+                       tmp_path / "job2", Settings())
+    assert any("HEM" in w and "could not be put into the Vina receptor" in w for w in res["warnings"])
+    assert "HEM" in (tmp_path / "job2" / "receptor" / "receptor_h_cofactors.pdb").read_text() and " HEM " not in seen["pdbqt"]
 
 
 # ---- real docking (Linux only: runs on the Space / in the image) -----------------------------------

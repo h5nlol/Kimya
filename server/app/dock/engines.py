@@ -21,6 +21,7 @@ AD4ZN_DAT = HERE / "AD4Zn.dat"
 ZINC_PSEUDO = HERE / "zinc_pseudo.py"
 
 N_POSES = 9
+KCAL_PER_PK = 1.3642   # RT ln(10) at 298.15 K: GNINA reports CNNaffinity as -log10(K), a free energy is -KCAL_PER_PK * CNNaffinity
 
 
 class EngineError(RuntimeError):
@@ -168,7 +169,9 @@ def gnina_command(gnina: str, receptor_pdb: Path, ligand_sdf: Path, out_sdf: Pat
         "--center_x", f"{c[0]:.3f}", "--center_y", f"{c[1]:.3f}", "--center_z", f"{c[2]:.3f}",
         "--size_x", f"{s[0]:.1f}", "--size_y", f"{s[1]:.1f}", "--size_z", f"{s[2]:.1f}",
         "--exhaustiveness", str(exhaustiveness), "--seed", str(seed), "--num_modes", str(N_POSES),
-        "--cnn_scoring", "rescore", "--cpu", str(cpus), "--no_gpu",
+        # The authors' recommended docking protocol: Vina-style search, CNN rescoring of the final poses with the default
+        # ensemble, poses sorted by CNN pose score (these three are GNINA's defaults, passed explicitly so they cannot drift).
+        "--cnn_scoring", "rescore", "--pose_sort_order", "CNNscore", "--cpu", str(cpus), "--no_gpu",
     ]
 
 
@@ -180,6 +183,8 @@ def parse_gnina_sdf(path: Path) -> list[RawPose]:
         g = lambda k: float(m.GetProp(k)) if m.HasProp(k) else None  # noqa: E731
         aff = g("minimizedAffinity")
         out.append(RawPose(aff if aff is not None else float("nan"), m, cnn_score=g("CNNscore"), cnn_affinity=g("CNNaffinity")))
+    # Rank by CNN pose score (what the GNINA papers use to choose the pose); the sort is stable and the file is already in that order.
+    out.sort(key=lambda p: -(p.cnn_score if p.cnn_score is not None else float("-inf")))
     return out
 
 

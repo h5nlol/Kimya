@@ -2,8 +2,8 @@
 # Build context = this folder (server/). Port 7860, non-root uid 1000 (both required by HF Spaces).
 #
 # Build args (HF Spaces passes Space "Variables" as build args):
-#   INSTALL_GNINA=1   download the 2 GB GNINA 1.3 static binary (CNN rescoring engine). Set 0 for a smaller image.
-#   GNINA_URL         override the download URL
+#   INSTALL_GNINA=1   GNINA 1.3.3 (2 GB binary) + the NVIDIA runtime libraries it needs (2 GB), for the CNN rescoring engine. Set 0 for a smaller image.
+#   GNINA_URL         override the download URL (and GNINA_SHA256, the checksum; empty = not checked)
 #   AUTOGRID_VERSION  AutoGrid source release to compile (needs >= 4.2.7 for the AutoDock4Zn nbp_r_eps keyword)
 
 # ---------------------------------------------------------------------------------------------
@@ -25,7 +25,31 @@ RUN curl -fsSL "https://github.com/ccsb-scripps/AutoGrid/archive/refs/tags/v${AU
  && /usr/local/bin/autogrid4 --version | grep -i autogrid
 
 # ---------------------------------------------------------------------------------------------
-# Stage 2: the server
+# Stage 2: GNINA 1.3.3 (official release binary, built with CUDA 12.8) and the NVIDIA runtime libraries it is linked against.
+# The binary runs on a CPU-only host (--no_gpu) but its loader needs these shared libraries to exist (it has no libcuda
+# dependency; the driver is only loaded when a GPU is used). They are NVIDIA's own wheels from PyPI, versions pinned.
+# cuDNN's engine libraries (libcudnn_*.so, 1.2 GB) are dlopen()ed by libcudnn.so.9 only when a cuDNN call is made, which the CPU
+# code path never does, so they are left out; the unused extras libcufftw, libcusolverMg and libnvblas likewise.
+FROM python:3.11-slim-bookworm AS gnina
+ARG INSTALL_GNINA=1
+ARG GNINA_URL=https://github.com/gnina/gnina/releases/download/v1.3.3/gnina.cuda12.8.static
+ARG GNINA_SHA256=3340c1f49cd3c7c84d8699182a1c6af13c7fa2a22448d1204640446106f72172
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN mkdir -p /opt/gnina/lib \
+ && if [ "$INSTALL_GNINA" = "1" ]; then \
+      curl -fL --retry 3 -o /opt/gnina/gnina "$GNINA_URL" \
+      && { [ -z "$GNINA_SHA256" ] || echo "$GNINA_SHA256  /opt/gnina/gnina" | sha256sum -c -; } \
+      && chmod +x /opt/gnina/gnina \
+      && pip install --no-cache-dir --no-deps --target /tmp/nv \
+           nvidia-cuda-runtime-cu12==12.9.79 nvidia-cudnn-cu12==9.27.0.42 nvidia-cublas-cu12==12.9.2.10 \
+           nvidia-cusparse-cu12==12.5.10.65 nvidia-cufft-cu12==11.4.1.4 nvidia-cusolver-cu12==11.7.5.82 nvidia-nvjitlink-cu12==12.9.86 \
+      && find /tmp/nv/nvidia -name "*.so*" -exec cp -a {} /opt/gnina/lib/ \; \
+      && rm -f /opt/gnina/lib/libcudnn_*.so* /opt/gnina/lib/libcufftw* /opt/gnina/lib/libcusolverMg* /opt/gnina/lib/libnvblas* \
+      && rm -rf /tmp/nv; \
+    fi
+
+# ---------------------------------------------------------------------------------------------
+# Stage 3: the server
 FROM python:3.11-slim-bookworm
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -50,13 +74,14 @@ RUN pip install "torch==2.14.1+cpu" --index-url https://download.pytorch.org/whl
 
 COPY --from=autogrid /usr/local/bin/autogrid4 /usr/local/bin/autogrid4
 
+# GNINA (stage 2). INSTALL_GNINA=0 gives an image without it: GET /health then lists no gnina and engine "auto" means Vina.
+# With INSTALL_GNINA=1 the build fails if the binary cannot start on this CPU-only image.
 ARG INSTALL_GNINA=1
-ARG GNINA_URL=https://github.com/gnina/gnina/releases/download/v1.3.3/gnina.cuda12.8.static
-# GNINA is optional. If the binary cannot run on this CPU-only image it is removed and the server simply reports
-# "GNINA not available" (GET /health lists a tool only when it runs).
+COPY --from=gnina /opt/gnina/ /opt/gnina/
 RUN if [ "$INSTALL_GNINA" = "1" ]; then \
-      curl -fL --retry 3 -o /usr/local/bin/gnina "$GNINA_URL" && chmod +x /usr/local/bin/gnina \
-      && { /usr/local/bin/gnina --version || { echo "WARNING: gnina does not run here, removing it"; rm -f /usr/local/bin/gnina; }; }; \
+      echo /opt/gnina/lib > /etc/ld.so.conf.d/gnina.conf && ldconfig \
+      && ln -s /opt/gnina/gnina /usr/local/bin/gnina \
+      && gnina --version | head -3; \
     fi
 
 RUN useradd -m -u 1000 user
