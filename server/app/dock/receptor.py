@@ -246,7 +246,7 @@ def prepare(filtered: Filtered, workdir: Path, log, seed: int = 42) -> Prepared:
     OpenMM's Modeller.addHydrogens (no force field) starts hydrogens at random positions and relaxes them with a crude model, and
     PDBFixer places missing atoms with a random seed. Both are seeded from the job seed, so the same job gives the same receptor;
     when Meeko still cannot template a residue because a hydrogen landed on top of a neighbour (about 1 run in 4 on large entries),
-    hydrogens are placed again with the next seed (up to 3 attempts) and the log says so."""
+    hydrogens are placed again with the next seed (up to 5 attempts) and the log says so."""
     import random
 
     from openmm import app, unit
@@ -272,7 +272,7 @@ def prepare(filtered: Filtered, workdir: Path, log, seed: int = 42) -> Prepared:
     forced = sum(1 for v in variants if v)
     prepared = workdir / "receptor_h.pdb"
     pdbqt = workdir / "receptor.pdbqt"
-    for attempt in range(3):
+    for attempt in range(5):
         modeller = app.Modeller(fixer.topology, fixer.positions)
         bad_oxt = _misplaced_oxt(modeller.topology, modeller.positions)
         if bad_oxt:  # see _misplaced_oxt
@@ -289,7 +289,7 @@ def prepare(filtered: Filtered, workdir: Path, log, seed: int = 42) -> Prepared:
             notes = run_meeko_receptor(prepared, pdbqt)
             break
         except ReceptorError:
-            if attempt == 2:
+            if attempt == 4:
                 raise
     log("pdbqt", "Meeko mk_prepare_receptor", tools.get("meeko"), "receptor converted to AutoDock atom types and charges" + (f" ({notes})" if notes else ""))
     return Prepared(prepared, pdbqt, notes)

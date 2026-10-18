@@ -71,7 +71,7 @@ with its `result` if it is done, and does not count against the rate limit.
 
 * `position`: 1 = next to run (the running job is not counted).
 * `stage`: fetching receptor, preparing receptor, preparing ligand, docking, interactions.
-* Server restarts re-queue unfinished jobs. A job id the server does not know is a 404: submit again.
+* The job queue is in memory (SQLite inside the container): when the app scales to zero or restarts, unfinished jobs and finished results are gone and the id answers 404 ("Unknown job id ... Submit the job again."). Resubmitting an identical request is safe.
 * `error` is a sentence for the student (bad ligand, ligand not in the entry, receptor too big, GNINA failed ...). Internal bugs read
   `Internal error (TypeName): ...`. A failed job is never reused: submitting it again runs it again.
 
@@ -98,6 +98,7 @@ with its `result` if it is done, and does not count against the rate limit.
 | Fetch | RCSB `files.rcsb.org` | PDB format, or mmCIF converted with gemmi for entries that have no PDB file |
 | Clean | Kimya filter | first model, first altloc, input hydrogens dropped; waters, crystallisation additives (port of `src/protein/additives.ts`), the bound ligand and unknown hetero groups removed; **metals Zn, Mg, Fe, Mn, Ca, Cu kept**; modified residues PDBFixer knows (MSE ...) become standard |
 | Repair | PDBFixer + OpenMM `Modeller.addHydrogens` (pH 7.4) | missing heavy atoms added, chain gaps left as gaps. His/Cys bound to a metal (< 2.7 A) get the variant without a proton on the binding atom, so no hydrogen points into the zinc |
+| Hydrogens / Meeko retry | seeded | PDBFixer and OpenMM place atoms with random numbers; both are seeded with the job seed so the same job gives the same receptor. If Meeko still cannot template a residue (a hydrogen landed on a neighbour), hydrogens are placed again with the next seed, up to 5 attempts, and the prep log says so. A C-terminal OXT that PDBFixer put within 2.2 A of the C-alpha is removed |
 | Receptor PDBQT | Meeko `mk_prepare_receptor --read_pdb` | residues Meeko cannot template are deleted on a retry and the log says so |
 | Ligand | Dimorphite-DL (pH 7.4) -> RDKit ETKDGv3 + MMFF94 (UFF fallback) -> Meeko | seeded |
 | Box | `computeDockingBox` port | co-crystal ligand bounding box + 4.5 A per face, each side clamped to 16-26 A. If an entry holds several copies of the ligand, the copy with the most protein contacts is used |
@@ -118,7 +119,8 @@ from Dimorphite-DL, so a sulfonamide such as acetazolamide is docked neutral.
   `X-Kimya-Client-Ip` header (header name configurable); without it the limit applies per proxy IP, i.e. to the whole class.
 * Results are cached in SQLite, keyed by SHA-256 of the canonical inputs plus the versions of the tools involved
   (upgrading a tool never serves stale numbers). ADME results and finished docking jobs are cached.
-* Concurrency: one docking worker by default (`KIMYA_WORKERS`). One process only: the queue and the limiter live in memory.
+* Concurrency: one docking worker by default (`KIMYA_WORKERS`). One web process only: the queue and the limiter live in memory.
+* Isolation: every docking job runs in its own child process (`python -m app.dock.worker`, `app/dock/isolated.py`). A native crash (OpenBabel, OpenMM, Vina), an out-of-memory kill or a Vina call that holds the GIL for minutes therefore cannot take the web server down or freeze `/dock/{id}`; the job ends with a clear error ("The calculation stopped unexpectedly (signal SIGABRT). Submit the job again ...") and the stack (faulthandler) goes to the server log. The child is the preferred victim of the kernel OOM killer (`oom_score_adj` 1000). `KIMYA_CPUS` defaults to the container's CPU quota, not the host's core count.
 * CORS: `https://*.vercel.app`, `http://localhost:5173`, plus `KIMYA_ORIGINS`.
 
 ## Environment variables
