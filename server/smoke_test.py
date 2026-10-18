@@ -2,13 +2,17 @@
 import importlib
 
 for m in ("rdkit", "admet_ai", "dimorphite_dl", "meeko", "vina", "plip", "pdbfixer", "openmm", "gemmi", "fastapi"):
+    print("import", m, flush=True)
     importlib.import_module(m)
 
-from openbabel import pybel  # noqa: E402
+from openbabel import openbabel as ob  # noqa: E402
 
-assert "inchikey" in pybel.outformats, "OpenBabel build without InChI (PLIP would fail)"
+# ponytail: SetOutFormat instead of pybel.outformats; iterating the format list aborts (swig::stop_iteration) in openbabel-wheel.
+print("openbabel inchikey", flush=True)
+assert ob.OBConversion().SetOutFormat("inchikey"), "OpenBabel build without InChI (PLIP would fail)"
 
 from vina import Vina  # noqa: E402
 
+print("vina", flush=True)
 Vina(sf_name="vina", verbosity=0)
 print("tool smoke test OK")
