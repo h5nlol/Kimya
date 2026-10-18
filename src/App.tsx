@@ -26,7 +26,8 @@ import { TemplateWindow } from './ui/TemplateWindow';
 import { RadicalsTable } from './ui/RadicalsTable';
 import { ShortcutsDialog } from './ui/ShortcutsDialog';
 import { CheckDialog, FromTextDialog } from './ui/StructureDialogs';
-import { insertFromText, pasteAction } from './ui/structure';
+import { ImportDialog } from './ui/ImportDialog';
+import { insertDocs, insertFromText, pasteAction } from './ui/structure';
 import { ATOM_BAR } from './ui/tools';
 import { useFiles } from './ui/useFiles';
 import { Tutorial, tutorialChoice } from './tutorial/Tutorial';
@@ -54,6 +55,7 @@ export default function App() {
   const [radicals, setRadicals] = useState(false);
   const [check, setCheck] = useState(false);
   const [fromText, setFromText] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [pane3d, setPane3d] = useState(false);
   const [run3d, setRun3d] = useState(0);
   const open3D = useCallback(() => { setPane3d(true); setRun3d((n) => n + 1); }, []);
@@ -78,7 +80,7 @@ export default function App() {
   const live = useRef(state);
   live.current = state;
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { handleKey(e, live.current, dispatch, { save: () => fileRef.current.save(), openFile: () => fileRef.current.open(), newDoc: () => fileRef.current.newDoc(), openTemplates: () => setTplWin(true), openRadicals: () => setRadicals(true), open3D, close3D, is3DOpen: () => open3dRef.current }); };
+    const onKey = (e: KeyboardEvent) => { handleKey(e, live.current, dispatch, { save: () => fileRef.current.save(), openFile: () => fileRef.current.open(), newDoc: () => fileRef.current.newDoc(), openTemplates: () => setTplWin(true), openRadicals: () => setRadicals(true), open3D, openImport: () => setImportOpen(true), close3D, is3DOpen: () => open3dRef.current }); };
     const onPaste = (e: ClipboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
@@ -101,6 +103,7 @@ export default function App() {
     analysis,
     openCheck: () => setCheck(true),
     openFromText: () => setFromText(true),
+    openImport: () => setImportOpen(true),
     open3D,
     file: files.file,
   });
@@ -132,6 +135,7 @@ export default function App() {
       {shortcuts && <ShortcutsDialog onClose={() => setShortcuts(false)} phone={phone} />}
       {check && <CheckDialog analysis={analysis} onClose={() => setCheck(false)} phone={phone} />}
       {fromText && <FromTextDialog onInsert={(t) => insertFromText(() => live.current, dispatch, t)} onClose={() => setFromText(false)} phone={phone} />}
+      {importOpen && <ImportDialog onInsert={(docs) => insertDocs(() => live.current, dispatch, docs)} onClose={() => setImportOpen(false)} phone={phone} />}
       {files.dialogs}
       {tutorial > 0 && <Tutorial key={tutorial} doc={state.doc} hist={state.past.length} analysis={analysis} pane3d={pane3d} propsOpen={propsOpen} phone={phone} onExit={() => setTutorial(0)} />}
       {ctx && <ContextMenu target={ctx} doc={state.doc} dispatch={dispatch} onClose={closeCtx} phone={phone} selection={state.selection.atoms} />}

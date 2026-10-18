@@ -17,6 +17,7 @@ const GROUPS: { title: string; rows: [string, string][] }[] = [
     ['Ctrl+Shift+3', '3D Optimization (opens the 3D Viewer)'],
     ['Ctrl+S', 'Save (Save As the first time)'],
     ['Ctrl+O', 'Open a saved document'],
+    ['Ctrl+Shift+I', 'Import Structure (SMILES, InChI, name or PubChem CID, one per line)'],
     ['Ctrl+Alt+N', 'New document'],
     ['Ctrl+Alt+0', 'Fit to Window (show the whole drawing)'],
     ['T', 'Text tool (while the pointer is over the canvas)'],

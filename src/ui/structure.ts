@@ -66,7 +66,7 @@ export function fitView(state: AppState, dispatch: Dispatch<Action>): void {
 
 /** Merge a parsed structure into the doc, centred in the visible canvas; selection is cleared.
  *  If that spot is already occupied it goes to the right of the existing drawing (one bond length gap) and the view pans to show it. */
-export function insertDoc(state: AppState, dispatch: Dispatch<Action>, parsed: Doc): void {
+export function insertDoc(state: AppState, dispatch: Dispatch<Action>, parsed: Doc): Doc | undefined {
   const nb = bounds(parsed);
   if (!nb) return;
   const { w, h } = canvasSize();
@@ -87,17 +87,44 @@ export function insertDoc(state: AppState, dispatch: Dispatch<Action>, parsed: D
   }
   const r = mergeDoc(state.doc, parsed, tx - nb.x0, ty - nb.y0);
   dispatch({ type: 'commit', doc: r.doc, selection: { atoms: [], bonds: [], objects: [] } });
-  if (!w || !h) return;
+  if (!w || !h) return r.doc;
   // keep it on screen: pan the least that shows it (with the old drawing too when it was placed beside it), or fit everything when that can't fit
   const x0 = moved ? Math.min(old!.x0, tx) : tx, x1 = moved ? Math.max(old!.x1, tx + nw) : tx + nw;
   const y0 = moved ? Math.min(old!.y0, ty) : ty, y1 = moved ? Math.max(old!.y1, ty + nh) : ty + nh;
   const sx0 = v.x + x0 * k, sx1 = v.x + x1 * k, sy0 = v.y + y0 * k, sy1 = v.y + y1 * k;
   const pad = Math.min(FIT_PAD, w / 6, h / 6);
-  if (sx0 >= pad && sx1 <= w - pad && sy0 >= pad && sy1 <= h - pad) return;
-  if (sx1 - sx0 > w - 2 * pad || sy1 - sy0 > h - 2 * pad) { fitView({ ...state, doc: r.doc }, dispatch); return; }
+  if (sx0 >= pad && sx1 <= w - pad && sy0 >= pad && sy1 <= h - pad) return r.doc;
+  if (sx1 - sx0 > w - 2 * pad || sy1 - sy0 > h - 2 * pad) { fitView({ ...state, doc: r.doc }, dispatch); return r.doc; }
   const dx = sx0 < pad ? pad - sx0 : sx1 > w - pad ? w - pad - sx1 : 0;
   const dy = sy0 < pad ? pad - sy0 : sy1 > h - pad ? h - pad - sy1 : 0;
   dispatch({ type: 'setView', view: { ...v, x: v.x + dx, y: v.y + dy } });
+  return r.doc;
+}
+
+const IMPORT_COLS = 4; // structures per row when several are imported at once
+
+/** Import Structure: lay `docs` out side by side (rows of up to 4, one gap of 2 bond lengths), insert them as one block, then Fit to Window. */
+export function insertDocs(getState: () => AppState, dispatch: Dispatch<Action>, docs: Doc[]): void {
+  const boxes = docs.map((d) => ({ d, b: bounds(d) })).filter((x): x is { d: Doc; b: Box } => !!x.b);
+  if (!boxes.length) return;
+  const gap = 2 * BOND_LEN;
+  const cols = Math.ceil(boxes.length / Math.ceil(boxes.length / IMPORT_COLS));
+  const rows: (typeof boxes)[] = [];
+  for (let i = 0; i < boxes.length; i += cols) rows.push(boxes.slice(i, i + cols));
+  let block: Doc = { atoms: [], bonds: [], nextId: 1 };
+  let y = 0;
+  for (const row of rows) {
+    let x = 0;
+    const rowH = Math.max(...row.map(({ b }) => b.y1 - b.y0));
+    for (const { d, b } of row) {
+      block = mergeDoc(block, d, x - b.x0, y + (rowH - (b.y1 - b.y0)) / 2 - b.y0).doc;
+      x += b.x1 - b.x0 + gap;
+    }
+    y += rowH + gap;
+  }
+  const state = getState();
+  const doc = insertDoc(state, dispatch, block);
+  if (doc) fitView({ ...state, doc }, dispatch);
 }
 
 /** Pan (or, if it cannot fit, fit everything) so the model-space box `b` is on screen. `all` = the doc to fit when panning is not enough. */

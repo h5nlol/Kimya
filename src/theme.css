@@ -966,3 +966,21 @@ h1, h2, h3, p { margin: 0; }
 .phone .pen-bar .pen-swatch { width: 44px; height: 44px; }
 .phone .pen-bar .pen-slider input { width: 200px; }
 .phone .pen-bar .pen-confirm .btn { height: 44px; }
+
+/* Import Structure dialog (SPEC Q5) */
+.overlay-grid .dialog-grid.import-dlg { width: 560px; }
+.import-dlg .dialog-body { background: var(--surface); }
+.imp-form { display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 1 1 auto; }
+.imp-input { flex: none; height: auto; padding: 6px 8px; resize: vertical; font-family: inherit; line-height: 1.4; }
+.imp-list { list-style: none; margin: 0; padding: 0; overflow: auto; min-height: 0; border: 1px solid var(--border); border-radius: var(--r-ctl); }
+.imp-row { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; padding: 6px 8px; font-size: 13px; }
+.imp-row + .imp-row { border-top: 1px solid var(--border); }
+.imp-type { font-size: 11px; font-weight: 600; color: var(--text-2); }
+.imp-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.imp-status { display: inline-flex; align-items: center; gap: 4px; max-width: 240px; color: var(--text-2); }
+.imp-row[data-state="error"] .imp-status { color: var(--danger); }
+.imp-form .dialog-actions { margin-top: 8px; }
+.phone-dialog .import-dlg .imp-input { font-size: 16px; }
+.phone-dialog .imp-row { grid-template-columns: 52px minmax(0, 1fr); min-height: 44px; }
+.phone-dialog .imp-status { grid-column: 2; max-width: none; }
+.phone-dialog .imp-form .dialog-actions { margin-top: auto; }

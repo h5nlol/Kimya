@@ -27,7 +27,7 @@ function isTyping(t: EventTarget | null): boolean {
 }
 
 /** SPEC section 6 keyboard map (M1). Returns true when the key was handled (and default prevented). */
-export type KeyUi = { save: () => void; openFile: () => void; newDoc: () => void; openTemplates: () => void; openRadicals: () => void; open3D: () => void; close3D: () => void; is3DOpen: () => boolean };
+export type KeyUi = { save: () => void; openFile: () => void; newDoc: () => void; openTemplates: () => void; openRadicals: () => void; open3D: () => void; openImport: () => void; close3D: () => void; is3DOpen: () => boolean };
 
 export function handleKey(e: KeyboardEvent, state: AppState, dispatch: Dispatch<Action>, ui?: KeyUi): boolean {
   if (e.isComposing) return false;
@@ -74,6 +74,7 @@ export function handleKey(e: KeyboardEvent, state: AppState, dispatch: Dispatch<
   if (mod) {
     // event.key may be '#' with Shift on US layouts, so match the physical key
     if (e.shiftKey && e.code === 'Digit3') { ui?.open3D(); return done(); }
+    if (e.shiftKey && e.code === 'KeyI') { ui?.openImport(); return done(); } // Import Structure (also the browser's DevTools key; a page may claim it)
     switch (key.toLowerCase()) {
       case 'z': return done({ type: e.shiftKey ? 'redo' : 'undo' });
       case 'y': return done({ type: 'redo' });

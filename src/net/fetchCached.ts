@@ -3,6 +3,7 @@
 export type FetchCachedOpts = {
   method?: 'GET' | 'POST';
   body?: string;                 // JSON string for POST (RCSB search/graphql)
+  contentType?: string;          // POST Content-Type; default application/json (PubChem wants application/x-www-form-urlencoded)
   ttlDays?: number;              // default 7
   as?: 'json' | 'arrayBuffer' | 'text'; // default 'json'
   signal?: AbortSignal;
@@ -136,7 +137,7 @@ async function request(url: string, host: string, opts: FetchCachedOpts, signal:
   const base: RequestInit = { method: opts.method ?? 'GET' };
   if (opts.body !== undefined) {
     base.body = opts.body;
-    base.headers = { 'Content-Type': 'application/json' };
+    base.headers = { 'Content-Type': opts.contentType ?? 'application/json' };
   }
   let serverRetries = 0;
   for (let attempt = 0; ; attempt++) {

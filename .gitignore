@@ -27,3 +27,4 @@ shots/
 test-results/
 yarn-debug.log*
 yarn-error.log*
+bench/raw/
