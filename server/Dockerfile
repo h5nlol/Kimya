@@ -35,7 +35,7 @@ ENV PYTHONUNBUFFERED=1 \
 
 # libgomp1: OpenMP runtime for torch, AutoGrid and GNINA. curl: GNINA download + healthcheck.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libgomp1 libxrender1 libxext6 libsm6 curl ca-certificates \
+ && apt-get install -y --no-install-recommends libgomp1 libexpat1 libx11-6 libxrender1 libxext6 libsm6 libice6 libfontconfig1 libfreetype6 libcairo2 curl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
 # PLIP's metadata asks for the PyPI `openbabel` source package; the manylinux `openbabel-wheel` (InChI included, which
@@ -45,6 +45,7 @@ COPY constraints.txt requirements.txt smoke_test.py /tmp/
 RUN pip install "torch==2.14.1+cpu" --index-url https://download.pytorch.org/whl/cpu \
  && pip install -r /tmp/requirements.txt -c /tmp/constraints.txt \
  && pip install --no-deps plip==3.0.1 \
+ && (find /usr/local/lib/python3.11/site-packages -name "*.so*" -exec ldd {} \; 2>/dev/null | grep "not found" | sort -u || true) \
  && python /tmp/smoke_test.py
 
 COPY --from=autogrid /usr/local/bin/autogrid4 /usr/local/bin/autogrid4
