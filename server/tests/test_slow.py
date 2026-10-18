@@ -31,9 +31,27 @@ def crystal_ligand(pdb_text: str, comp: str, smiles: str, chain: str | None = No
     return Chem.RemoveHs(m)
 
 
+def _skeleton(m: Chem.Mol) -> Chem.Mol:
+    """Heavy-atom graph only (elements + connectivity): the docked pose carries the pH 7.4 protonation state and Kekule/aromatic
+    choices of Meeko, the crystal ligand does not, so charges and bond orders must not take part in the atom matching."""
+    rw = Chem.RWMol(Chem.RemoveHs(m, sanitize=False))
+    for b in rw.GetBonds():
+        b.SetBondType(Chem.BondType.SINGLE)
+        b.SetIsAromatic(False)
+    for a in rw.GetAtoms():
+        a.SetFormalCharge(0)
+        a.SetIsAromatic(False)
+        a.SetNoImplicit(True)
+        a.SetNumExplicitHs(0)
+    out = rw.GetMol()
+    out.UpdatePropertyCache(strict=False)
+    Chem.FastFindRings(out)
+    return out
+
+
 def rmsd_in_place(pose_sdf: str, ref: Chem.Mol) -> float:
-    pose = Chem.RemoveHs(Chem.MolFromMolBlock(pose_sdf, removeHs=False))
-    return rdMolAlign.CalcRMS(pose, ref)  # symmetry-aware, no superposition (receptor frame)
+    pose = Chem.MolFromMolBlock(pose_sdf, removeHs=False)
+    return rdMolAlign.CalcRMS(_skeleton(pose), _skeleton(ref))  # symmetry-aware, no superposition (receptor frame)
 
 
 # ---- real ADMET-AI (Windows ok) ------------------------------------------------------------------
