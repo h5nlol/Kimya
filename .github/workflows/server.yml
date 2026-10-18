@@ -1,6 +1,6 @@
 # Builds server/ into a Docker image, pushes it to the private Azure registry and
 # updates the Azure Container App. Auth: GitHub OIDC -> Azure federated credential
-# (no stored secrets; trust limited to this repo's main branch, roles scoped to kimya-rg).
+# (no stored secrets; trust limited to this repo's main branch by GitHub repo/owner ids, roles scoped to kimya-rg).
 name: server
 
 on:
