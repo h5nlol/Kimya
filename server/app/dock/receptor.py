@@ -154,6 +154,48 @@ def restrict_to_site(f: Filtered, box: dict, margin: float = 10.0) -> tuple[Filt
     ), sorted(keep)
 
 
+def restrict_to_residues(f: Filtered, box: dict, margin: float = 15.0) -> Filtered:
+    """Keep only the residues with an atom within `margin` A of the box (box faces moved out by `margin`), for entries that stay
+    over the atom limit even when reduced to the chains around the site. The engines only see the box and its surroundings
+    (GNINA's CNN grid covers the box, the Vina maps the box); the cut ends are capped by PDBFixer/OpenMM like chain breaks."""
+    lo = [c - s / 2 - margin for c, s in zip(box["center"], box["size"])]
+    hi = [c + s / 2 + margin for c, s in zip(box["center"], box["size"])]
+    lines = [l for l in f.pdb.splitlines() if l[:6] in ("ATOM  ", "HETATM")]
+    keep = {(l[21], l[22:26], l[26]) for l in lines if all(a <= v <= b for v, a, b in zip(_xyz(l), lo, hi))}
+    kept = [l for l in lines if (l[21], l[22:26], l[26]) in keep]
+    xyz = [_xyz(l) for l in kept]
+    chains = {m["chain"] for m in f.metals}
+    return Filtered(
+        pdb="\n".join(kept) + "\nEND\n",
+        metals=[m for m in f.metals if (m["chain"], f"{m['resnum']:4d}", " ") in keep],
+        het_groups=f.het_groups,
+        dropped_cofactors=f.dropped_cofactors,
+        n_heavy=len(kept),
+        protein_xyz=xyz,
+    )
+
+
+def select_waters(water_lines: list[str], receptor_pdb_text: str, box: dict, min_partners: int = 3, cutoff: float = 3.5) -> list[str]:
+    """Crystal waters that are part of the receptor's own hydrogen-bond network: inside the box and with at least `min_partners` N / O
+    atoms (protein, cofactor) or metal ions within `cutoff` A. Uses nothing about the bound ligand (so it is applicable to a ligand
+    the structure never saw). Returns HETATM lines for the oxygens."""
+    from .box import contains
+
+    polar = []
+    for l in receptor_pdb_text.splitlines():
+        if l.startswith(("ATOM", "HETATM")) and _element(l) in ("N", "O", "ZN", "MG", "MN", "FE", "CA", "CU"):
+            polar.append(_xyz(l))
+    keep = []
+    for w in water_lines:
+        xyz = _xyz(w)
+        if not contains(box, xyz):
+            continue
+        n = sum(1 for p in polar if (p[0] - xyz[0]) ** 2 + (p[1] - xyz[1]) ** 2 + (p[2] - xyz[2]) ** 2 < cutoff * cutoff)
+        if n >= min_partners:
+            keep.append(w)
+    return keep
+
+
 def _contacts(g: HetGroup, protein_xyz: list[tuple[float, float, float]], cutoff: float = 4.5) -> int:
     c2 = cutoff * cutoff
     return sum(

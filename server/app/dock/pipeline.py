@@ -16,6 +16,11 @@ from .box import box_from_coords, box_rg, contains, validate_box
 from .rcsb import fetch_pdb_text
 from .additives import WATERS
 
+
+def _elem(line: str) -> str:
+    return (line[76:78].strip() or line[12:16].strip()[:1]).upper()
+
+
 Progress = Callable[[str], None]
 
 
@@ -113,6 +118,10 @@ def run(
     if filt.n_heavy > settings.max_receptor_atoms:  # big assemblies: dock into the subunit(s) that form the site
         full = filt.n_heavy
         filt, chains = receptor_mod.restrict_to_site(filt, box)
+        if filt.n_heavy > settings.max_receptor_atoms and x.get("trim_residues", True):
+            filt = receptor_mod.restrict_to_residues(filt, box)
+            log("clean", "Kimya", None, f"still over the limit: kept the residues within 15 A of the box, {filt.n_heavy} atoms")
+            warnings.append("Very large entry: only the residues within 15 A of the binding box were used as the receptor.")
         if filt.n_heavy == 0 or filt.n_heavy > settings.max_receptor_atoms:
             raise receptor_mod.ReceptorError(
                 f"Receptor has {full} atoms ({filt.n_heavy} in the chains around the site); the limit is {settings.max_receptor_atoms}. Use a single-chain structure."
@@ -147,6 +156,21 @@ def run(
             warnings.append("Cofactor(s) " + ", ".join(lost) + " could not be put into the Vina receptor (Meeko has no template for metal centres such as heme); "
                             "they were left out. GNINA keeps them.")
 
+    if x.get("waters") and engine == "gnina":
+        wl = req.get("_waters_pdb") or []
+        if not wl and rec.get("pdb_text") is None:
+            wl = [l for l in pdb_text.splitlines() if l.startswith("HETATM") and l[17:20].strip().upper() in WATERS and l[16] in " A"
+                  and _elem(l) == "O"]
+        kept_w = receptor_mod.select_waters(wl, rec_prep.pdb_path.read_text() + (rec_prep.dock_pdb_path.read_text() if rec_prep.dock_pdb_path else ""), box,
+                                            int(x.get("water_partners", 3)))
+        if kept_w:
+            base = (rec_prep.dock_pdb_path or rec_prep.pdb_path).read_text()
+            body = [l for l in base.splitlines() if l.startswith(('ATOM', 'HETATM', 'TER'))]
+            wfile = job_dir / 'receptor' / 'receptor_h_waters.pdb'
+            wfile.write_text('\n'.join(body + ['TER'] + kept_w + ['END']) + '\n')
+            rec_prep.dock_pdb_path = wfile
+        log("waters", "Kimya", None, f"{len(kept_w)} of {len(wl)} crystal waters kept (inside the box, >= {x.get('water_partners', 3)} N/O/metal neighbours within 3.5 A)")
+
     # 3. ligand -----------------------------------------------------------------------------------
     progress("preparing ligand")
     lig = lig or ligand_mod.prepare(req["ligand_smiles"], seed, log, settings.max_smiles)
@@ -177,7 +201,11 @@ def run(
                     if si == 0 and ci == 0:
                         continue
                     variants.append((f"S{si}C{ci}", ligand_mod.sdf_block(m, f"S{si}C{ci}")))
+            if x.get("skip_base"):   # benchmark economy: the base structure's poses come from another run and are pooled in the analysis
+                variants = variants[1:]
             log("variants", "Kimya", None, f"{len(variants)} starting structures: " + ", ".join(v[0] for v in variants))
+            if not variants:
+                return {"prep_only": True, "no_extra_variants": True, "prep_log": log.entries, "warnings": warnings, "box": box, "poses": []}
         raw = []
         for vi, (label, sdf) in enumerate(variants):
             got = engines.run_gnina(settings.gnina, rec_prep.dock_pdb_path or rec_prep.pdb_path, sdf, box, seed, exhaustiveness,
