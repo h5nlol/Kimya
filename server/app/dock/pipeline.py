@@ -137,19 +137,21 @@ def run(
     if far:
         log("clean", "Kimya", None, f"cofactors elsewhere in the entry (not within 8 A of the box) ignored: {', '.join(far)}")
 
-    # Engine. "auto" (the default): GNINA, except where the box holds zinc: there AutoDock4Zn (the AutoDock-Vina project's own
-    # procedure for zinc metalloproteins; GNINA documents none), and plain Vina if GNINA is not installed.
+    # Engine. "auto" (the default): GNINA; plain Vina if GNINA is not installed. Zinc sites also go to GNINA: on the 13 Astex Diverse Set
+    # complexes with zinc in the box GNINA put the top pose within 2 A for 10, AutoDock4Zn for 5 (seed 42) and 0 (seed 43)
+    # (bench/docking/REPORT.md). AutoDock4Zn stays available as engine "vina", and for "auto" with the benchmark switch zinc_ad4zn.
     zn_in_box = [m for m in filt.metals if m["name"] == "ZN" and contains(box, m["xyz"])]
     have_gnina = gnina_version(settings.gnina) is not None
     if engine == "auto":
-        engine = "vina" if (zn_in_box and autogrid_version(settings.autogrid)) or not have_gnina else "gnina"
-        log("engine", "Kimya", None, f"engine not chosen by the caller: {engine}" + (" (zinc in the box: AutoDock4Zn)" if zn_in_box and engine == "vina" else ""))
+        ad4zn_first = bool(zn_in_box) and bool(x.get("zinc_ad4zn")) and bool(autogrid_version(settings.autogrid))
+        engine = "vina" if ad4zn_first or not have_gnina else "gnina"
+        log("engine", "Kimya", None, f"engine not chosen by the caller: {engine}" + (" (zinc in the box: AutoDock4Zn)" if ad4zn_first else ""))
     if engine == "gnina" and zn_in_box:
-        warnings.append("The box contains zinc. GNINA's CNN knows zinc atoms but there is no AutoDock4Zn-style coordination term in its search; "
-                        "engine \"vina\" would use AutoDock4Zn.")
+        warnings.append("The box contains zinc. GNINA's CNN knows zinc atoms but its search has no AutoDock4Zn-style coordination term; "
+                        "it was the better engine at zinc sites in our benchmark (bench/docking/REPORT.md). engine \"vina\" uses AutoDock4Zn instead.")
 
     rec_prep = receptor_mod.prepare(filt, job_dir / "receptor", log, seed, cofactors, cofactors_in_pdbqt=engine != "gnina",
-                                  meeko=not (engine == "gnina" and x.get("no_meeko")))
+                                  meeko=not (engine == "gnina" and not x.get("meeko")))   # GNINA reads the PDB: no PDBQT, so no Meeko step to fail
     if rec_prep.cofactors and engine != "gnina":
         lost = [c for c in rec_prep.cofactors if c not in rec_prep.cofactors_pdbqt]
         if lost:

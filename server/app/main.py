@@ -71,7 +71,7 @@ def dock_versions(settings: Settings) -> dict[str, str]:
     v = {k: t.get(k, "") for k in ("rdkit", "dimorphite_dl", "meeko", "vina", "plip", "pdbfixer", "openmm")}
     v["gnina"] = gnina_version(settings.gnina) or ""
     v["autogrid4"] = autogrid_version(settings.autogrid) or ""
-    v["schema"] = "2"   # 2: cofactors kept in the receptor, GNINA ranked by CNN pose score, engine "auto"
+    v["schema"] = "3"   # 3: zinc sites go to GNINA, no Meeko step for GNINA, residue trimming of huge entries; 2: cofactors kept, CNN pose score ranking
     return v
 
 
