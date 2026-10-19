@@ -45,4 +45,4 @@ npm run check
 
 ## Licence
 
-Proprietary — Copyright (c) 2026 hsnlol. All rights reserved. See [LICENSE](LICENSE). Third-party components keep their own licences (above).
+Proprietary — Copyright (c) 2026 h5n. All rights reserved. See [LICENSE](LICENSE). Third-party components keep their own licences (above).
