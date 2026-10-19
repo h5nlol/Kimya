@@ -11,7 +11,7 @@ import type { AggregateOpts, Evidence, Row, Species } from './rank';
 
 export const BUDGET_MS = 60_000;
 const MAX_NEIGHBOURS = 50;      // distinct similar parent molecules whose activities are read
-const SIMILARITY_PERCENT = 50;  // ChEMBL returns the best 200 above this, best first (a superset of the 70 % list)
+const SIMILARITY_PERCENT = 40;  // ChEMBL's minimum; it returns the best 200 above this, best first. 40 instead of 50 lifted the top-15 hit rate on new chemistry from 42 % to 60 % (bench report, section 6)
 const FALLBACK_AFTER_MS = 12_000; // PubChem starts in parallel when ChEMBL's similarity search has not answered by then
 const SIMILARITY_MS = 40_000;
 const MAX_ROWS = 100;           // rows that get details

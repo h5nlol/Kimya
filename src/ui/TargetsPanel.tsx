@@ -6,9 +6,12 @@ import { download } from '../io/export';
 import { largestFragmentSmiles } from '../targets/structure';
 import { collectEvidence, emptyDetails, loadDetails, messageOf, rankedRows, withBudget } from '../targets/run';
 import type { Details, Progress } from '../targets/run';
-import { breakdown, classCategory, classLabel, SPECIES, toCsv } from '../targets/rank';
+import { applicability, breakdown, classCategory, classLabel, SPECIES, toCsv } from '../targets/rank';
+import type { Domain } from '../targets/rank';
+import { TIER_MODERATE } from '../targets/rank';
 import type { Evidence, Row, Species } from '../targets/rank';
 import summaryJson from '../targets/eval/summary.json';
+import splitJson from '../targets/eval/timesplit.json';
 
 const chemblUrl = (id: string) => `https://www.ebi.ac.uk/chembl/explore/target/${id}`;
 const uniprotUrl = (acc: string) => `https://www.uniprot.org/uniprotkb/${acc}/entry`;
@@ -17,6 +20,24 @@ const SHOW = [15, 25, 50, 0] as const; // 0 = all
 type Summary = { drugs?: number; withOwnData?: { top10?: number }; leaveOneOut?: { top10?: number } };
 const summary = summaryJson as unknown as Summary;
 const pct = (x?: number) => (x === undefined ? null : Math.round(x * 100));
+
+type TierStat = { all: { n: number; top15: number | null } };
+const split = splitJson as unknown as { queries: number; chembl: string; cut: number; after: { top15: number }; tiers: Record<'High' | 'Moderate' | 'Out of domain', TierStat> };
+const tierStat = (t: 'High' | 'Moderate' | 'Out of domain') => split.tiers[t].all;
+const rate = (t: 'High' | 'Moderate' | 'Out of domain') => `${Math.round((tierStat(t).top15 ?? 0) * 100)}% (n = ${tierStat(t).n})`;
+
+/** Applicability-domain notice: how far the nearest known active is, and what that meant for new compounds in the benchmark. */
+function DomainNotice({ domain }: { domain: Domain }) {
+  const t = domain.tmax.toFixed(2);
+  const basis = `Measured on ${split.queries} compounds that first appeared in ${split.chembl} after ${split.cut}: a known target was in the top 15 for`;
+  if (domain.tier === 'high') {
+    return <p className="props-note tg-domain" data-tier="high" role="status"><strong>Close analogues found</strong> (nearest known active: similarity {t}). {basis} {rate('High')} in this tier.</p>;
+  }
+  if (domain.tier === 'moderate') {
+    return <p className="props-note tg-domain tg-warn" data-tier="moderate" role="status"><AlertTriangle size={14} aria-hidden style={{ verticalAlign: 'text-bottom', marginRight: 4 }} /><strong>Weak analogue similarity</strong> (nearest known active: {t}). Treat the list as a lead to check, not an answer. {basis} {rate('Moderate')} in this tier.</p>;
+  }
+  return <p className="props-note tg-domain tg-warn" data-tier="out" role="status"><AlertTriangle size={14} aria-hidden style={{ verticalAlign: 'text-bottom', marginRight: 4 }} /><strong>Novel molecule.</strong> No compound with a measured activity in ChEMBL is similar enough (nearest {domain.tmax > 0 ? t : 'none'}, below {TIER_MODERATE.toFixed(2)}), so no targets are listed rather than guessing. {basis} {rate('Out of domain')} in this tier.</p>;
+}
 
 type Result = { smiles: string; doc: Doc; ev: Evidence; d: Details; multi: boolean; species: Species; v: number; at: Date };
 
@@ -118,7 +139,13 @@ export function TargetsPanel({ doc, onInsertSmiles }: { doc: Doc; onInsertSmiles
 
   const empty = doc.atoms.length === 0;
   const stale = !!result && result.doc !== doc;
-  const rows = useMemo(() => (result ? rankedRows(result.ev, result.d, result.species) : []), [result]);
+  const domain = useMemo(() => (result ? applicability(result.ev) : null), [result]);
+  // Out of domain: only targets measured for this very structure are listed; similarity-based guesses are not.
+  const rows = useMemo(() => {
+    if (!result) return [];
+    const all = rankedRows(result.ev, result.d, result.species);
+    return domain?.tier === 'out' ? all.filter((r) => r.measured) : all;
+  }, [result, domain]);
   const top = show ? rows.slice(0, show) : rows;
   const classes = result ? breakdown(top.map((r) => classCategory(result.d.classes.get(result.d.info.get(r.id)!.classAcc) ?? []))) : [];
   const q = filter.trim().toLowerCase();
@@ -187,9 +214,12 @@ export function TargetsPanel({ doc, onInsertSmiles }: { doc: Doc; onInsertSmiles
             {` Updated ${result.at.toLocaleTimeString()}.`}
           </p>
           {result.ev.note && <p className="props-note">{result.ev.note}</p>}
+          {domain && <DomainNotice domain={domain} />}
 
           {rows.length === 0 ? (
-            <p className="props-note">No potent activities (pChEMBL 6 or higher) were found for similar compounds in {result.species}. Try another species.</p>
+            domain?.tier === 'out'
+              ? null
+              : <p className="props-note">No potent activities (pChEMBL 6 or higher) were found for similar compounds in {result.species}. Try another species.</p>
           ) : (
             <>
               <section className="tg-classes" aria-label="Target classes">
@@ -239,7 +269,8 @@ export function TargetsPanel({ doc, onInsertSmiles }: { doc: Doc; onInsertSmiles
       )}
       <p className="adme-caption tg-foot">
         Uses the public ChEMBL service, with PubChem as a fallback; results are cached on this device.
-        {summary.drugs && own !== null && loo !== null && ` Checked on ${summary.drugs} approved drugs: a known target was in the top 10 for ${own}% when the drug itself is in ChEMBL, and for ${loo}% when it is left out, as for a new molecule.`}
+        {` On ${split.queries} compounds that first appeared in ${split.chembl} after ${split.cut} (neighbours and activities taken from before 2024), a known target was in the top 15 for ${Math.round(split.after.top15 * 100)}% overall.`}
+        {summary.drugs && own !== null && loo !== null && ` For ${summary.drugs} approved drugs the figure is higher (${loo}% in the top 10 with the drug left out) because close analogues of old drugs are everywhere in ChEMBL.`}
       </p>
     </div>
   );

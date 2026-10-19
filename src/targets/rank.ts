@@ -36,6 +36,23 @@ export const isScreening = (acts: { assay?: string; src?: number }[]): boolean =
   acts.every((a) => a.src === SCREENING_SRC) || (acts.every((a) => a.assay) && new Set(acts.map((a) => a.assay)).size < 2);
 
 /** `minSim` ignores neighbours below that Tanimoto and `power` is the exponent of the evidence score (both for validation experiments; the app uses the defaults). */
+// ---- applicability domain ----
+
+/** Tier thresholds on Tmax (largest Tanimoto to a neighbour that has a potent measurement). Chosen on the dev half of the time-split benchmark:
+ *  bench/adme-targets/REPORT.md section 6. 0.40 is also ChEMBL's minimum similarity, so nothing exists below it. */
+export const TIER_HIGH = 0.45;
+export const TIER_MODERATE = 0.4;
+export type Tier = 'high' | 'moderate' | 'out';
+export type Domain = { tmax: number; tier: Tier };
+
+/** How close the nearest known active is, from the evidence alone (any species; the query's own family does not count). */
+export function applicability(ev: Evidence): Domain {
+  const family = new Set(ev.family);
+  const bearing = new Set(ev.acts.filter((a) => a.pchembl_value != null && parseFloat(a.pchembl_value) >= 6).map((a) => a.molecule_chembl_id));
+  const tmax = ev.hits.filter((h) => !family.has(h.parent) && (bearing.has(h.id) || bearing.has(h.parent))).reduce((m, h) => Math.max(m, h.sim), 0);
+  return { tmax, tier: tmax >= TIER_HIGH ? 'high' : tmax >= TIER_MODERATE ? 'moderate' : 'out' };
+}
+
 export type AggregateOpts = { excludeSelf?: boolean; strategy?: Strategy; minSim?: number; power?: number };
 export type Strategy = 'noisy-or' | 'max-sim';
 

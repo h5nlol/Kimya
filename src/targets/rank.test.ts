@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Activity, ClassNode } from './chembl';
-import { aggregate, breakdown, classCategory, classLabel, classPath, evidenceScore, toCsv } from './rank';
+import { aggregate, applicability, breakdown, classCategory, classLabel, classPath, evidenceScore, toCsv } from './rank';
 import type { Evidence } from './rank';
 
 const act = (mol: string, target: string, p: string | null, org = 'Homo sapiens'): Activity =>
@@ -125,5 +125,30 @@ describe('protein classes', () => {
 describe('toCsv', () => {
   it('quotes commas, quotes and newlines', () => {
     expect(toCsv(['a', 'b'], [['x,y', 'say "hi"'], [1, 'l1\nl2']])).toBe('a,b\r\n"x,y","say ""hi"""\r\n1,"l1\nl2"\r\n');
+  });
+});
+
+describe('applicability domain', () => {
+  const mk = (sims: number[], withActs = true): Evidence => ({
+    family: ['CHEMBL100'], source: 'ChEMBL',
+    hits: [{ id: 'CHEMBL100', parent: 'CHEMBL100', sim: 1 }, ...sims.map((sim, i) => ({ id: `CHEMBL${200 + i}`, parent: `CHEMBL${200 + i}`, sim }))],
+    acts: [act('CHEMBL100', 'CHEMBL1', '8'), ...(withActs ? sims.map((_, i) => act(`CHEMBL${200 + i}`, 'CHEMBL1', '7')) : [])],
+  });
+  it('uses the best neighbour that has a potent measurement, not the query itself', () => {
+    expect(applicability(mk([0.62, 0.5]))).toEqual({ tmax: 0.62, tier: 'high' });
+    expect(applicability(mk([0.42]))).toEqual({ tmax: 0.42, tier: 'moderate' });
+    expect(applicability(mk([0.45])).tier).toBe('high');
+    expect(applicability(mk([0.4])).tier).toBe('moderate');
+  });
+  it('is out of domain without neighbours or without measured neighbours', () => {
+    expect(applicability(mk([])).tier).toBe('out');
+    expect(applicability(mk([0.9], false))).toEqual({ tmax: 0, tier: 'out' });
+  });
+  it('minSim drops weak neighbours from the ranking', () => {
+    const e = mk([0.62, 0.42]);
+    const rows = aggregate({ ...e, acts: [act('CHEMBL200', 'CHEMBL1', '7'), act('CHEMBL201', 'CHEMBL2', '7')] }, 'Homo sapiens', { excludeSelf: true });
+    expect(rows.map((r) => r.id).sort()).toEqual(['CHEMBL1', 'CHEMBL2']);
+    const strict = aggregate({ ...e, acts: [act('CHEMBL200', 'CHEMBL1', '7'), act('CHEMBL201', 'CHEMBL2', '7')] }, 'Homo sapiens', { excludeSelf: true, minSim: 0.5 });
+    expect(strict.map((r) => r.id)).toEqual(['CHEMBL1']);
   });
 });
