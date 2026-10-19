@@ -1,0 +1,73 @@
+# Docking benchmark shards (bench/docking/PROTOCOL.md): pulls the deployed server image from ACR (existing OIDC login), mounts this checkout's
+# server/app over the image's app (so an experiment needs no image rebuild), runs one shard of the complexes at the production limits
+# (2 vCPU, 4 GiB) and uploads the result JSONs as an artifact. Manual only. Budget: <= 1000 runner minutes in total (PROTOCOL.md section 5).
+name: bench-dock
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:  { description: "name of the run (artifact and result folder)", required: true }
+      set:     { description: "dev or test", required: true, default: dev }
+      x:       { description: "experiment switches (JSON), see run_batch.py / pipeline.py", required: true, default: "{}" }
+      nshards: { description: "number of parallel runners", required: true, default: "6" }
+      ids:     { description: "optional comma-separated complex ids (a subset)", required: false, default: "" }
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AZURE_CLIENT_ID: e954c7d3-17c4-4386-9cfd-3e02164cad1e
+  AZURE_TENANT_ID: ddae73c9-9a65-412b-992c-b9fa87eced5a
+  AZURE_SUBSCRIPTION_ID: 85aa312e-8728-4233-8ae1-75a519efccf7
+  REGISTRY: kimyaacr85aa31
+  IMAGE: kimyaacr85aa31.azurecr.io/kimya-server:latest
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      shards: ${{ steps.m.outputs.shards }}
+    steps:
+      - id: m
+        run: echo "shards=$(seq 0 $(( ${{ inputs.nshards }} - 1 )) | jq -cs .)" >> "$GITHUB_OUTPUT"
+
+  shard:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ env.AZURE_CLIENT_ID }}
+          tenant-id: ${{ env.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+      - name: Pull the server image
+        run: |
+          az acr login -n "$REGISTRY"
+          docker pull -q "$IMAGE"
+      - name: Data (Zenodo 8278563, CC-BY 4.0)
+        run: |
+          mkdir -p bench/docking/data && cd bench/docking/data
+          curl -fsSL -o pb.zip https://zenodo.org/api/records/8278563/files/posebusters_paper_data.zip/content
+          unzip -q pb.zip -d zip && rm pb.zip
+          cd ../../.. && chmod -R a+rwX bench/docking
+      - name: Run shard ${{ matrix.shard }}
+        run: |
+          docker run --rm --cpus 2 --memory 4g --memory-swap 4g \
+            -v "$PWD/server/app:/home/user/app/app:ro" -v "$PWD/bench/docking:/bench" \
+            -e RUN_ID="${{ inputs.run_id }}" -e SET="${{ inputs.set }}" -e SHARD="${{ matrix.shard }}" -e NSHARDS="${{ inputs.nshards }}" \
+            -e X='${{ inputs.x }}' -e IDS="${{ inputs.ids }}" -e LOCAL=/bench/data -e WORK=/tmp/bench -e PYTHONPATH=/home/user/app \
+            --entrypoint sh "$IMAGE" -c 'python /bench/prepare_sets.py ${{ inputs.set }} >/dev/null && python /bench/run_batch.py'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: res-${{ inputs.run_id }}-${{ matrix.shard }}
+          path: bench/docking/data/results/${{ inputs.run_id }}
+          retention-days: 14

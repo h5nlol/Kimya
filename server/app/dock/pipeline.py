@@ -64,6 +64,7 @@ def run(
     engine = req.get("engine") or "auto"
     seed = int(req.get("seed", 42))
     exhaustiveness = int(req.get("exhaustiveness", 8))
+    x = req.get("_x") or {}      # benchmark-only experiment switches (bench/docking); never set through the API
     job_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. receptor ---------------------------------------------------------------------------------
@@ -82,7 +83,11 @@ def run(
 
     # 2. box ---------------------------------------------------------------------------------------
     ref = None
-    if req.get("box"):
+    if req.get("_ref_coords"):   # benchmark: the reference ligand was removed from the structure, its crystal coordinates are given
+        ref = receptor_mod.HetGroup("REF", "Z", 0, " ", [tuple(c) for c in req["_ref_coords"]])
+        box = box_from_coords(ref.coords)
+        log("box", "Kimya", None, f"around the reference ligand coordinates ({ref.n_heavy} heavy atoms) + 4.5 A per side, clamped 16-26 A: center {box['center']}, size {box['size']}")
+    elif req.get("box"):
         box = validate_box(req["box"])
         log("box", "user", None, f"center {box['center']}, size {box['size']}")
     else:
@@ -134,6 +139,9 @@ def run(
     progress("preparing ligand")
     lig = ligand_mod.prepare(req["ligand_smiles"], seed, log, settings.max_smiles)
 
+    if x.get("prep_only"):
+        return {"prep_only": True, "smiles_docked": lig.smiles_docked, "prep_log": log.entries, "warnings": warnings, "box": box}
+
     # 4. engine -----------------------------------------------------------------------------------
     progress("docking")
     cnn_note = None
@@ -176,7 +184,7 @@ def run(
     inter: list[list[dict]] = []
     receptor_text = rec_prep.pdb_path.read_text()
     try:
-        for p in raw[:3]:
+        for p in (raw[:3] if x.get("plip", True) else []):
             inter.append(interactions.analyze_pose(receptor_text, p.mol))
         log("interactions", "PLIP", tools.get("plip"), f"interaction profile for the top {len(inter)} poses")
     except Exception as e:  # noqa: BLE001 - docking succeeded; report the gap instead of failing the job
