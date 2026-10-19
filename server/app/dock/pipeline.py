@@ -1,6 +1,7 @@
 """The docking pipeline (SPEC B1): receptor -> ligand -> box -> engine -> PLIP -> result."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Callable
 
@@ -146,12 +147,23 @@ def run(
         ad4zn_first = bool(zn_in_box) and bool(x.get("zinc_ad4zn")) and bool(autogrid_version(settings.autogrid))
         engine = "vina" if ad4zn_first or not have_gnina else "gnina"
         log("engine", "Kimya", None, f"engine not chosen by the caller: {engine}" + (" (zinc in the box: AutoDock4Zn)" if ad4zn_first else ""))
+    try:
+        rec_prep = receptor_mod.prepare(filt, job_dir / "receptor", log, seed, cofactors, cofactors_in_pdbqt=engine != "gnina",
+                                      meeko=not (engine == "gnina" and not x.get("meeko")))   # GNINA reads the PDB: no PDBQT, so no Meeko step to fail
+    except receptor_mod.ReceptorError as e:
+        if engine != "vina" or not have_gnina or "Meeko could not prepare" not in str(e):
+            raise
+        # Meeko cannot template this receptor (exotic residue / hydrogen clash): the Vina path is impossible, GNINA needs no PDBQT.
+        m = re.search(r"residue (\w+) corresponding to key (?:\w+:)?(-?\w+)", str(e))
+        what = f"residue {m.group(1)} {m.group(2)}" if m else "a residue"
+        warnings.append(f"Meeko could not template {what}; docked with GNINA instead.")
+        log("engine", "Kimya", None, f"Meeko failed on the receptor ({str(e)[-120:]}); retrying the job with GNINA")
+        engine = "gnina"
+        rec_prep = receptor_mod.prepare(filt, job_dir / "receptor", log, seed, cofactors, cofactors_in_pdbqt=False, meeko=bool(x.get("meeko")))
     if engine == "gnina" and zn_in_box:
         warnings.append("The box contains zinc. GNINA's CNN knows zinc atoms but its search has no AutoDock4Zn-style coordination term; "
                         "it was the better engine at zinc sites in our benchmark (bench/docking/REPORT.md). engine \"vina\" uses AutoDock4Zn instead.")
 
-    rec_prep = receptor_mod.prepare(filt, job_dir / "receptor", log, seed, cofactors, cofactors_in_pdbqt=engine != "gnina",
-                                  meeko=not (engine == "gnina" and not x.get("meeko")))   # GNINA reads the PDB: no PDBQT, so no Meeko step to fail
     if rec_prep.cofactors and engine != "gnina":
         lost = [c for c in rec_prep.cofactors if c not in rec_prep.cofactors_pdbqt]
         if lost:
@@ -181,7 +193,7 @@ def run(
         log("exhaustiveness", "Kimya", None, f"exhaustiveness {exhaustiveness} for {rdMolDescriptors.CalcNumRotatableBonds(Chem.RemoveHs(lig.mol))} rotatable bonds")
 
     if x.get("prep_only"):
-        return {"prep_only": True, "smiles_docked": lig.smiles_docked, "prep_log": log.entries, "warnings": warnings, "box": box}
+        return {"prep_only": True, "engine": engine, "smiles_docked": lig.smiles_docked, "prep_log": log.entries, "warnings": warnings, "box": box}
 
     # 4. engine -----------------------------------------------------------------------------------
     progress("docking")

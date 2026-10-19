@@ -1,6 +1,6 @@
 // Server-run extras for the Dock results (SPEC B1): PLIP interactions of the selected pose, the preparation log, citations.
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, ExternalLink } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight, ExternalLink } from 'lucide-react';
 import type { Citation, PrepLogEntry } from '../net/server';
 import type { DockResult } from './types';
 
@@ -43,6 +43,12 @@ export function ServerDetails({ server, sel }: { server: NonNullable<DockResult[
   const list = server.interactions[sel];
   return (
     <>
+      {!!server.warnings?.length && (
+        <div className="dock-alert" role="note">
+          <AlertTriangle size={16} aria-hidden />
+          <span>{server.warnings.join(' ')}</span>
+        </div>
+      )}
       <Accordion title={`Interactions, pose #${sel + 1} (PLIP)${list ? ` (${list.length})` : ''}`} defaultOpen>
         {!list ? (
           <div className="dock-muted">PLIP was run on the top {server.interactions.length || 3} poses only.</div>

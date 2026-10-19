@@ -200,3 +200,31 @@ def test_restrict_to_site_keeps_only_chains_near_the_box():
     assert f.n_heavy == 4
     g, chains = restrict_to_site(f, {"center": [0.0, 0.0, 0.0], "size": [16.0, 16.0, 16.0]}, margin=10.0)
     assert chains == ["A", "C"] and g.n_heavy == 3 and len(g.protein_xyz) == 3   # chain B is 40 A away; C (12 A) is inside box + 10 A
+
+
+def test_vina_falls_back_to_gnina_when_meeko_cannot_prepare_the_receptor(tmp_path, monkeypatch):
+    from app.config import Settings
+    from app.dock import pipeline, receptor as receptor_mod
+
+    calls = []
+
+    def fake_prepare(filt, workdir, log, seed, cofactors, cofactors_in_pdbqt=False, meeko=True):
+        calls.append({"pdbqt": cofactors_in_pdbqt, "meeko": meeko})
+        if meeko:
+            raise ReceptorError("Meeko could not prepare this receptor: RuntimeError: unable to build rdkit mol for residue TYR corresponding to key R:385")
+        return receptor_mod.Prepared(tmp_path / "r.pdb", tmp_path / "r.pdbqt")
+
+    monkeypatch.setattr(receptor_mod, "prepare", fake_prepare)
+    monkeypatch.setattr(pipeline, "gnina_version", lambda path: "1.3")
+    req = {"receptor": {"pdb_text": PDB}, "ligand_smiles": "CC(=O)Nc1ccc(O)cc1", "engine": "vina",
+           "box": {"center": [2, 2, 2], "size": [20, 20, 20]}, "_x": {"prep_only": True}}
+    res = pipeline.run(req, tmp_path / "job", Settings())
+    assert [c["meeko"] for c in calls] == [True, False]        # Vina path first, then the retry without Meeko
+    assert res["engine"] == "gnina"
+    assert "Meeko could not template residue TYR 385; docked with GNINA instead." in res["warnings"]
+
+    # without GNINA there is nothing to fall back to: the user sees Meeko's error
+    calls.clear()
+    monkeypatch.setattr(pipeline, "gnina_version", lambda path: None)
+    with pytest.raises(ReceptorError, match="Meeko could not prepare"):
+        pipeline.run(req, tmp_path / "job2", Settings())

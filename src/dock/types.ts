@@ -100,6 +100,7 @@ export type DockResult = {
     interactions: import('../net/server').Interaction[][];
     prepLog: import('../net/server').PrepLogEntry[];
     citations: import('../net/server').Citation[];
+    warnings?: string[];
   };
 };
 

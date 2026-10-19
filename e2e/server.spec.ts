@@ -170,6 +170,20 @@ test.describe('Dock panel: server engine', () => {
     await expect(page.getByRole('link', { name: /doi:10\.1021\/acs\.jcim\.1c00203/ })).toBeVisible();
   });
 
+  test('server with GNINA: GNINA is the recommended default and the request lets the server choose (engine auto)', async ({ page }) => {
+    test.setTimeout(90_000);
+    await useServer(page, MOCK_URL);
+    const mock = await mockServer(page, { gnina: true });
+    await dockReady(page);
+    const gnina = page.getByRole('button', { name: /Server: GNINA 1\.3 .*recommended/ });
+    await expect(gnina).toHaveAttribute('aria-pressed', 'true', { timeout: 30_000 });
+    await expect(page.getByRole('button', { name: /Server: AutoDock Vina/ })).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('.dock-engine').first()).toContainText('GNINA'); // listed first
+    await page.getByRole('button', { name: 'Start docking' }).click();
+    await expect(page.locator('.dock-results')).toBeVisible({ timeout: 30_000 });
+    expect((mock.requests.find((r) => r.path === '/dock')!.body as Record<string, unknown>).engine).toBe('auto');
+  });
+
   test('server down: clear error with Retry, in-browser engine takes over', async ({ page }) => {
     test.setTimeout(90_000);
     await useServer(page, MOCK_URL);

@@ -3,7 +3,7 @@ import type { Doc } from '../types';
 import { docToSmiles } from '../chem/ops';
 import { largestFragment } from '../chem/adme';
 import { getRDKit } from '../chem/rdkit';
-import type { DockRequest, DockServerResult } from '../net/server';
+import type { DockEngine, DockRequest, DockServerResult } from '../net/server';
 import { sdfToAtoms } from '../net/server';
 import type { DockingBox, DockResult } from './types';
 
@@ -19,7 +19,7 @@ export async function ligandSmiles(doc: Doc): Promise<string> {
 }
 
 export function buildDockRequest(o: {
-  smiles: string; pdbId?: string; pdbText?: string; box: DockingBox; sendBox: boolean; cocrystal?: string; seed: number; engine: 'vina' | 'gnina';
+  smiles: string; pdbId?: string; pdbText?: string; box: DockingBox; sendBox: boolean; cocrystal?: string; seed: number; engine: DockEngine;
 }): DockRequest {
   const req: DockRequest = {
     receptor: o.pdbId && PDB_ID.test(o.pdbId) ? { pdb_id: o.pdbId.toUpperCase() } : { pdb_text: o.pdbText ?? '' },
@@ -38,6 +38,6 @@ export function toDockResult(r: DockServerResult, box: DockingBox, durationMs: n
   return {
     poses: r.poses.map((p) => ({ mode: p.rank, affinityKcalMol: p.score_kcal, rmsdLowerBound: 0, rmsdUpperBound: 0, atoms: sdfToAtoms(p.sdf), pdbqtText: '' })),
     interactingResidues: [], hBonds: [], durationMs, threads: 0, box, profile: 'standard',
-    server: { engine: r.engine, scoring: r.scoring, cnn: r.poses.map((p) => p.cnn_score), interactions: r.interactions, prepLog: r.prep_log, citations: r.citations },
+    server: { engine: r.engine, scoring: r.scoring, cnn: r.poses.map((p) => p.cnn_score), interactions: r.interactions, prepLog: r.prep_log, citations: r.citations, warnings: r.warnings },
   };
 }

@@ -26,7 +26,7 @@ export async function useServer(page: Page, serverUrl: string): Promise<void> {
   }, serverUrl);
 }
 
-export async function mockServer(page: Page, opts: { down?: boolean } = {}): Promise<Mock> {
+export async function mockServer(page: Page, opts: { down?: boolean; gnina?: boolean } = {}): Promise<Mock> {
   const m: Mock = { requests: [], setDown: () => {}, failAdme: () => {} };
   let down = !!opts.down, admeFails = 0, polls = 0;
   m.setDown = (d) => { down = d; };
@@ -39,7 +39,12 @@ export async function mockServer(page: Page, opts: { down?: boolean } = {}): Pro
     let body: unknown;
     try { body = req.postDataJSON(); } catch { body = undefined; }
     m.requests.push({ method: req.method(), path: p, body });
-    if (p === '/health') return down ? route.abort('failed') : json(route, fx('health.json'));
+    if (p === '/health') {
+      if (down) return route.abort('failed');
+      const h = JSON.parse(fx('health.json')) as { tools?: Record<string, unknown> };
+      if (opts.gnina) h.tools = { ...h.tools, gnina: '1.3' };
+      return json(route, JSON.stringify(h));
+    }
     if (p === '/adme') return admeFails-- > 0 ? json(route, '{"detail":"bad"}', 422) : json(route, fx('adme-ibuprofen.json'));
     if (p === '/dock') { polls = 0; return json(route, fx('dock-submit.json')); }
     if (p.startsWith('/dock/')) {

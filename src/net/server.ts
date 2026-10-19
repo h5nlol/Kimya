@@ -18,7 +18,7 @@ export type AdmeResponse = {
   values: AdmeValue[];
   warnings: string[];
 };
-export type DockEngine = 'vina' | 'gnina';
+export type DockEngine = 'auto' | 'vina' | 'gnina';
 export type DockRequest = {
   receptor: { pdb_id: string } | { pdb_text: string };
   ligand_smiles: string;
@@ -38,6 +38,7 @@ export type DockServerResult = {
   interactions: Interaction[][];   // interactions[i] belongs to poses[i] (the top 3 poses)
   prep_log: PrepLogEntry[];
   citations: Citation[];
+  warnings?: string[];
 };
 export type DockStatus = { status: 'queued' | 'running' | 'done' | 'error'; position?: number; stage?: string; result?: DockServerResult; error?: string };
 
@@ -92,7 +93,7 @@ export function parseDockStatus(x: unknown): DockStatus {
         type: String(a.type ?? ''), residue: String(a.residue ?? ''), chain: a.chain != null ? String(a.chain) : undefined,
         distance: typeof a.distance === 'number' ? a.distance : undefined, ligand_atoms: Array.isArray(a.ligand_atoms) ? (a.ligand_atoms as (string | number)[]) : undefined,
       }))),
-      prep_log: arr(r.prep_log) as PrepLogEntry[], citations: arr(r.citations) as Citation[],
+      prep_log: arr(r.prep_log) as PrepLogEntry[], citations: arr(r.citations) as Citation[], warnings: arr(r.warnings).map(String),
     };
   }
   return st;

@@ -15,8 +15,8 @@
  *  - seed           Initial Vina random seed; default 42 (editable under Binding box), so repeated runs give the same poses.
  *  - pdbId          RCSB id of the loaded entry; with an analysis server set the server fetches it itself (otherwise the structure text is sent).
  *
- * Engines: with an analysis server set (File > Settings) the default is the server (Vina + Meeko, AutoDock4Zn for zinc, optional GNINA),
- * with 'In browser (offline)' as the fallback; with no server the panel is exactly the in-browser Vina panel.
+ * Engines: with an analysis server set (File > Settings) the default is the server (GNINA when the server has it: "recommended", the server picks the engine; otherwise Vina + Meeko),
+ * Vina + Meeko (AutoDock4Zn for zinc) stays an explicit choice, with 'In browser (offline)' as the fallback; with no server the panel is exactly the in-browser Vina panel.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Info, Loader2, Play, Square } from 'lucide-react';
@@ -124,7 +124,7 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
   const tools = health.state.health?.tools ?? {};
   const hasGnina = !!tools.gnina;
   const wanted = choice === 'server-gnina' && !hasGnina ? null : choice;
-  const engine: Engine = !serverSet ? 'browser' : wanted ?? (hs === 'down' ? 'browser' : 'server-vina');
+  const engine: Engine = !serverSet ? 'browser' : wanted ?? (hs === 'down' ? 'browser' : hasGnina ? 'server-gnina' : 'server-vina');
   const onServer = engine !== 'browser';
   const vinaV = tools.vina ? String(tools.vina) : '1.2.7';
   const pickEngine = (e: Engine) => {
@@ -189,7 +189,7 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
         if (id !== runId.current) return;
         const req = buildDockRequest({
           smiles, pdbId, pdbText: structure?.text, box, sendBox: !!customBox || !parsed.ref, cocrystal: parsed.ref?.resName,
-          seed: seedVal, engine: engine === 'server-gnina' ? 'gnina' : 'vina',
+          seed: seedVal, engine: engine === 'server-vina' ? 'vina' : choice === 'server-gnina' ? 'gnina' : 'auto', // default GNINA: the server decides
         });
         const sub = await postDock(req, { signal: ctl.signal });
         if (id !== runId.current) return;
@@ -309,16 +309,16 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
         <div className="dock-section">
           <span className="dock-label" id="dock-engine-label">Engine</span>
           <div className="dock-engines" role="group" aria-labelledby="dock-engine-label">
-            <button type="button" className="dock-engine" aria-pressed={engine === 'server-vina'} disabled={running || hs === 'down'} onClick={() => pickEngine('server-vina')}>
-              <span>Server: AutoDock Vina {vinaV} + Meeko (AutoDock4Zn for zinc)</span>
-              <small>{hs === 'ok' ? 'Connected' : hs === 'waking' ? WAKING_TEXT : hs === 'down' ? 'Not reachable' : 'Contacting the server…'}</small>
-            </button>
             {hasGnina && (
-              <button type="button" className="dock-engine" aria-pressed={engine === 'server-gnina'} disabled={running} onClick={() => pickEngine('server-gnina')}>
-                <span>Server: GNINA {String(tools.gnina)} (CNN rescoring)</span>
-                <small>Slower; scores are CNN scores</small>
+              <button type="button" className="dock-engine" aria-pressed={engine === 'server-gnina'} disabled={running || hs === 'down'} onClick={() => pickEngine('server-gnina')}>
+                <span>Server: GNINA {String(tools.gnina)} (CNN rescoring), recommended</span>
+                <small>{hs === 'ok' ? 'Connected. Reads the receptor as is (no Meeko step); scores are CNN scores' : hs === 'waking' ? WAKING_TEXT : hs === 'down' ? 'Not reachable' : 'Contacting the server…'}</small>
               </button>
             )}
+            <button type="button" className="dock-engine" aria-pressed={engine === 'server-vina'} disabled={running || hs === 'down'} onClick={() => pickEngine('server-vina')}>
+              <span>Server: AutoDock Vina {vinaV} + Meeko (AutoDock4Zn for zinc)</span>
+              <small>{hasGnina ? 'Needs Meeko to template every residue; GNINA is used if it cannot' : hs === 'ok' ? 'Connected' : hs === 'waking' ? WAKING_TEXT : hs === 'down' ? 'Not reachable' : 'Contacting the server…'}</small>
+            </button>
             <button type="button" className="dock-engine" aria-pressed={engine === 'browser'} disabled={running} onClick={() => pickEngine('browser')}>
               <span>In browser (offline)</span>
               <small>AutoDock Vina 1.2.3 on this device; nothing is sent</small>
