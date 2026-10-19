@@ -41,3 +41,16 @@ __pycache__/
 # ADME/targets bench: downloaded datasets and API caches
 bench/adme-targets/cache/
 bench/adme-targets/data/
+
+# Private: planning, specs, progress, research, reviews, benchmarks and reports stay local (not on GitHub)
+.mind/
+SPEC.md
+PROGRESS.md
+CLAUDE.md
+research/
+reviews/
+bench/
+scripts/bench-*
+docs/
+shots/
+.claude/

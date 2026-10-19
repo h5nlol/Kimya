@@ -1,21 +1,22 @@
-MIT License
+Kimya — Proprietary Software Licence
 
-Copyright (c) 2026 hsnlol
+Copyright (c) 2026 hsnlol. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+This software, including its source code, server code, design, documentation, data
+processing methods and validation results ("the Software"), is the confidential and
+proprietary property of the copyright holder.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+No permission is granted to any person to use, copy, modify, merge, publish, distribute,
+sublicense, sell, host, reverse-engineer, or create derivative works of the Software, in
+whole or in part, by any means (including with the help of automated or AI tools),
+without the prior written permission of the copyright holder.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+Access to the hosted application at kimya.site for evaluation or teaching does not grant
+any rights to the Software itself.
+
+Third-party components included in or used by the Software remain under their own
+licences, listed in README.md under "Third-Party Credits & Licences"; nothing in this
+licence restricts rights granted by those licences for those components.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. Results are for
+education and research screening only and are not intended for clinical or dosing decisions.
