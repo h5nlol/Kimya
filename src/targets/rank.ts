@@ -27,7 +27,7 @@ export type Row = {
 
 /** Noisy-OR of the cubed Tanimoto of every supporting molecule: one near-identical active is strong, many weaker ones add up, never above 1. */
 export const EVIDENCE_POWER = 3;
-export const evidenceScore = (sims: number[]): number => 1 - sims.reduce((acc, s) => acc * (1 - Math.pow(s, EVIDENCE_POWER)), 1);
+export const evidenceScore = (sims: number[], power = EVIDENCE_POWER): number => 1 - sims.reduce((acc, s) => acc * (1 - Math.pow(s, power)), 1);
 
 /** Screening-only evidence (every record from PubChem BioAssay, ChEMBL src_id 7) or a single assay is weak: HTS deposits hit many unrelated proteins. */
 export const SCREENING_SRC = 7;
@@ -35,14 +35,16 @@ export const SCREENING_WEIGHT = 0.5;
 export const isScreening = (acts: { assay?: string; src?: number }[]): boolean =>
   acts.every((a) => a.src === SCREENING_SRC) || (acts.every((a) => a.assay) && new Set(acts.map((a) => a.assay)).size < 2);
 
-export type AggregateOpts = { excludeSelf?: boolean; strategy?: Strategy };
+/** `minSim` ignores neighbours below that Tanimoto and `power` is the exponent of the evidence score (both for validation experiments; the app uses the defaults). */
+export type AggregateOpts = { excludeSelf?: boolean; strategy?: Strategy; minSim?: number; power?: number };
 export type Strategy = 'noisy-or' | 'max-sim';
 
-export function aggregate(ev: Evidence, species: Species, { excludeSelf = false, strategy = 'noisy-or' }: AggregateOpts = {}): Row[] {
+export function aggregate(ev: Evidence, species: Species, { excludeSelf = false, strategy = 'noisy-or', minSim = 0, power = EVIDENCE_POWER }: AggregateOpts = {}): Row[] {
   const family = new Set(ev.family);
   const parentOf = new Map<string, string>();
   const simOf = new Map<string, number>(); // parent → best similarity
   for (const h of ev.hits) {
+    if (h.sim < minSim) continue;
     parentOf.set(h.id, h.parent);
     simOf.set(h.parent, Math.max(simOf.get(h.parent) ?? 0, h.sim));
   }
@@ -75,7 +77,7 @@ export function aggregate(ev: Evidence, species: Species, { excludeSelf = false,
     const docs = new Set(pv.map((x) => x.doc ?? x.assay)).size;
     rows.push({
       id, maxSim, nearest, actives: sup.length, measured: own.length > 0, docs, screening,
-      score: (strategy === 'max-sim' ? maxSim : evidenceScore(sup.map((s) => s.sim))) * (screening ? SCREENING_WEIGHT : 1),
+      score: (strategy === 'max-sim' ? maxSim : evidenceScore(sup.map((s) => s.sim), power)) * (screening ? SCREENING_WEIGHT : 1),
       bestMeasured: own.reduce((m, s) => Math.max(m, s.p), 0),
     });
   }

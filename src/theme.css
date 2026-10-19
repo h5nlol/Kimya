@@ -556,6 +556,7 @@ h1, h2, h3, p { margin: 0; }
 .aval { min-width: 0; overflow-wrap: anywhere; color: var(--text); }
 .aval.muted, .aval .why { color: var(--text-2); }
 .aval .why { font-size: 11px; }
+.aerr { font-size: 11px; color: var(--text-2); white-space: nowrap; }
 .aval .bad, .arow .bad { color: var(--danger); }
 .info-btn { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; margin: -4px 0; padding: 0; color: var(--text-2); background: transparent; border: 0; border-radius: var(--r-ctl); }
 .info-btn:hover, .arow.open .info-btn { color: var(--text); background: var(--surface-2); }

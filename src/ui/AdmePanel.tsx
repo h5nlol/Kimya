@@ -4,6 +4,8 @@ import { ChevronDown, ChevronRight, Info as InfoIcon } from 'lucide-react';
 import type { Action, Adme, AdmeRule, AlertHit, Doc, RuleCheck } from '../types';
 import { analyzeAdme, largestFragment } from '../chem/adme';
 import { INFO } from '../chem/adme/sources';
+import { logpExpect, logsExpect } from '../chem/adme/accuracy';
+import type { Expect } from '../chem/adme/accuracy';
 import { getRDKit } from '../chem/rdkit';
 import { BoiledEgg } from './BoiledEgg';
 import { AdmeRadar } from './AdmeRadar';
@@ -43,7 +45,7 @@ const Formula = ({ f }: { f: string }) => <bdi>{f.split(/(\d+)/).map((p, i) => (
 const OpenInfo = createContext<{ open: string | null; toggle: (id: string) => void }>({ open: null, toggle: () => {} });
 
 /** A label / value line with an info button; the popover opens under the line and shows what the value is and where it comes from. */
-function Row({ id, label, info = id, children, muted, extra }: { id: string; label: string; info?: string; children: ReactNode; muted?: boolean; extra?: ReactNode }) {
+function Row({ id, label, info = id, children, muted, extra, expect }: { id: string; label: string; info?: string; children: ReactNode; muted?: boolean; extra?: ReactNode; expect?: Expect }) {
   const { open, toggle } = useContext(OpenInfo);
   const text = INFO[info];
   const isOpen = open === id;
@@ -57,11 +59,12 @@ function Row({ id, label, info = id, children, muted, extra }: { id: string; lab
           </button>
         )}
       </div>
-      <div className={'aval num' + (muted ? ' muted' : '')}>{children}</div>
+      <div className={'aval num' + (muted ? ' muted' : '')}>{children}{expect && <> <span className="aerr" title="Expected error, measured on public data. Tap the info button for details.">{expect.short}</span></>}</div>
       {isOpen && text && (
         <div className="apop" role="note">
           <p>{text.what}</p>
           {extra}
+          {expect && <p>{expect.detail}</p>}
           <p className="cite">{text.cite}</p>
         </div>
       )}
@@ -83,10 +86,10 @@ function Group({ title, children, defaultOpen = true }: { title: string; childre
   );
 }
 
-function Solu({ prefix, name, s, infoKey }: { prefix: string; name: string; s: Adme['esol']; infoKey: string }) {
+function Solu({ prefix, name, s, infoKey, expect }: { prefix: string; name: string; s: Adme['esol']; infoKey: string; expect: Expect }) {
   return (
     <>
-      <Row id={`${prefix}-s`} label={`Log S (${name})`} info={infoKey}>{fmt(s.logS)}</Row>
+      <Row id={`${prefix}-s`} label={`Log S (${name})`} info={infoKey} expect={expect}>{fmt(s.logS)}</Row>
       <Row id={`${prefix}-m`} label="Solubility" info="solclass"><div>{sci(s.mgml)} mg/mL</div><div>{sci(s.mol)} mol/L</div></Row>
       <Row id={`${prefix}-c`} label="Class" info="solclass">{s.cls}</Row>
     </>
@@ -158,16 +161,17 @@ function Results({ adme, stale, dispatch, doc }: { adme: Adme; stale: boolean; d
           <Group title="Lipophilicity">
             <Row id="ilogp" label="iLOGP" muted><Dash /></Row>
             <Row id="xlogp3" label="XLOGP3" muted><Dash /></Row>
-            <Row id="wlogp" label="WLOGP">{fmt(adme.wlogp)}</Row>
-            <Row id="mlogp" label="MLOGP">{fmt(adme.mlogp)}</Row>
+            <Row id="wlogp" label="WLOGP" expect={logpExpect('wlogp', adme.mw, adme.charged)}>{fmt(adme.wlogp)}</Row>
+            <Row id="mlogp" label="MLOGP" expect={logpExpect('mlogp', adme.mw, adme.charged)}>{fmt(adme.mlogp)}</Row>
             <Row id="silicoslogp" label="SILICOS-IT" muted><Dash /></Row>
-            <Row id="consensus" label="Consensus log P">{fmt(adme.consensus)}</Row>
+            <Row id="consensus" label="Consensus log P" expect={logpExpect('consensus', adme.mw, adme.charged)}>{fmt(adme.consensus)}</Row>
           </Group>
 
           <Group title="Water solubility">
-            <Solu prefix="esol" name="ESOL" s={adme.esol} infoKey="esol" />
-            <Solu prefix="ali" name="Ali" s={adme.ali} infoKey="ali" />
+            <Solu prefix="esol" name="ESOL" s={adme.esol} infoKey="esol" expect={logsExpect('esol', adme.mw, adme.charged)} />
+            <Solu prefix="ali" name="Ali" s={adme.ali} infoKey="ali" expect={logsExpect('ali', adme.mw, adme.charged)} />
             <Row id="silicossol" label="Log S (SILICOS-IT)" muted><Dash /></Row>
+            {adme.charged && <p className="props-note">This structure is charged (an ion or a salt form). ESOL and Ali were made for neutral molecules and are typically off by {logsExpect('esol', adme.mw, true).short} and {logsExpect('ali', adme.mw, true).short} log units for charged ones. Draw the neutral form to get the usual accuracy.</p>}
           </Group>
 
           <Group title="Pharmacokinetics">

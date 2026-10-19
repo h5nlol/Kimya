@@ -64,16 +64,48 @@ const ACT_PAGE = 1000;
 /**
  * Potent (pChEMBL >= 6) measured activities of these molecules; at most `pages` pages of 1000 records. (No `order_by`: it made the service 2-10x slower.)
  * The activity endpoint ignores `target_type`, so non-protein targets are removed later (see fetchTargetInfo).
+ * `asOfYear` (validation only): keep only records from documents published up to that year, plus undated records (deposited datasets),
+ * i.e. what ChEMBL knew before newer papers appeared. The app never sets it.
  */
-export async function fetchActivities(ids: string[], pages: number, { signal }: Sig = {}): Promise<Activity[]> {
+export async function fetchActivities(ids: string[], pages: number, { signal, asOfYear }: Sig & { asOfYear?: number } = {}): Promise<Activity[]> {
   const out: Activity[] = [];
   if (!ids.length) return out;
-  let url: string | null = `${API}/activity.json?molecule_chembl_id__in=${quote(ids)}&pchembl_value__gte=6`
-    + `&only=molecule_chembl_id,target_chembl_id,target_organism,pchembl_value,assay_chembl_id,document_chembl_id,src_id&limit=${ACT_PAGE}`;
-  for (let p = 0; p < pages && url; p++) {
-    const r: { activities: Activity[]; page_meta: { next: string | null } } = await fetchCached(url, { ttlDays: TTL, signal });
-    out.push(...r.activities);
+  const filters = asOfYear === undefined ? [''] : [`&document_year__lte=${asOfYear}`, '&document_year__isnull=true'];
+  for (const f of filters) {
+    let url: string | null = `${API}/activity.json?molecule_chembl_id__in=${quote(ids)}&pchembl_value__gte=6${f}`
+      + `&only=molecule_chembl_id,target_chembl_id,target_organism,pchembl_value,assay_chembl_id,document_chembl_id,src_id&limit=${ACT_PAGE}`;
+    for (let p = 0; p < pages && url; p++) {
+      const r: { activities: Activity[]; page_meta: { next: string | null } } = await fetchCached(url, { ttlDays: TTL, signal });
+      out.push(...r.activities);
+      url = r.page_meta.next ? `https://www.ebi.ac.uk${r.page_meta.next}` : null;
+    }
+  }
+  return out;
+}
+
+/**
+ * Validation only (time split): which of these molecules were already in ChEMBL by the end of `year`, i.e. have a compound record in a document
+ * published in or before that year, or in a source with no document (deposited datasets). Molecules without any record are not in the result.
+ */
+export async function existedBy(ids: string[], year: number, { signal }: Sig = {}): Promise<Set<string>> {
+  const recs: { molecule_chembl_id: string; document_chembl_id: string | null }[] = [];
+  let url: string | null = `${API}/compound_record.json?molecule_chembl_id__in=${quote(ids)}&only=molecule_chembl_id,document_chembl_id&limit=1000`;
+  for (let p = 0; p < 5 && url; p++) {
+    const r: { compound_records: typeof recs; page_meta: { next: string | null } } = await fetchCached(url, { ttlDays: TTL, signal });
+    recs.push(...r.compound_records);
     url = r.page_meta.next ? `https://www.ebi.ac.uk${r.page_meta.next}` : null;
+  }
+  const docs = [...new Set(recs.map((x) => x.document_chembl_id).filter((d): d is string => !!d))];
+  const yearOf = new Map<string, number | null>();
+  for (let i = 0; i < docs.length; i += 150) {
+    const r = await fetchCached<{ documents: { document_chembl_id: string; year: number | null }[] }>(
+      `${API}/document.json?document_chembl_id__in=${quote(docs.slice(i, i + 150))}&only=document_chembl_id,year&limit=1000`, { ttlDays: 30, signal });
+    for (const d of r.documents) yearOf.set(d.document_chembl_id, d.year);
+  }
+  const out = new Set<string>();
+  for (const x of recs) {
+    const y = x.document_chembl_id ? yearOf.get(x.document_chembl_id) : null;
+    if (y == null || y <= year) out.add(x.molecule_chembl_id);
   }
   return out;
 }

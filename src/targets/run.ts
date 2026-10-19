@@ -2,7 +2,7 @@
 // Network only through fetchCached (chembl.ts / pubchem.ts). Each stage reports progress; the whole run has a hard time budget.
 import { getRDKit } from '../chem/rdkit';
 import {
-  fetchActivities, fetchClassIds, fetchClassTree, fetchSmiles, fetchTargetInfo, findFamily, similaritySearch,
+  existedBy, fetchActivities, fetchClassIds, fetchClassTree, fetchSmiles, fetchTargetInfo, findFamily, similaritySearch,
 } from './chembl';
 import type { Activity, ClassNode, Hit, TargetInfo } from './chembl';
 import { FP_BITS, morganBits, pubchemSimilar } from './pubchem';
@@ -31,6 +31,10 @@ export type CollectOpts = Opts & {
   pubchemOnly?: boolean;
   /** Validation only: drop the query's own family (stereoisomers, salts) from the neighbours, as if the molecule were new. */
   excludeSelf?: boolean;
+  /** Validation only (time split): use only activity records from documents up to this year (and undated ones). */
+  asOfYear?: number;
+  /** Validation only: ChEMBL's similarity floor in percent (the app uses SIMILARITY_PERCENT; 40 is the service's minimum). */
+  similarityPercent?: number;
 };
 
 export const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -56,7 +60,7 @@ async function similarHits(smiles: string, fpOf: (s: string) => string | null, q
   const pubGo = new Promise<void>((r) => { startPub = r; });
   const after = o.pubchemOnly ? 0 : o.fallbackAfterMs ?? FALLBACK_AFTER_MS;
   const timer = Number.isFinite(after) ? setTimeout(startPub, after) : undefined;
-  const chembl = o.pubchemOnly ? Promise.reject(new Error('not asked')) : similaritySearch(smiles, SIMILARITY_PERCENT, { signal: ctl.signal, timeoutMs: o.similarityMs ?? SIMILARITY_MS })
+  const chembl = o.pubchemOnly ? Promise.reject(new Error('not asked')) : similaritySearch(smiles, o.similarityPercent ?? SIMILARITY_PERCENT, { signal: ctl.signal, timeoutMs: o.similarityMs ?? SIMILARITY_MS })
     .then((hits) => ({ hits, source: 'ChEMBL' as const }), (e) => {
       if (!ctl.signal.aborted) { why.ChEMBL = messageOf(e); console.warn('[targets] ChEMBL similarity search failed:', e); startPub(); }
       throw e;
@@ -107,8 +111,10 @@ export async function collectEvidence(smiles: string, opts: CollectOpts = {}): P
   const { hits: found, source, note } = await similarHits(smiles, fpOf, queryFp, opts);
 
   const own = new Set(familyHits.map((f) => f.parent));
+  // time split: a molecule that was not in ChEMBL yet by that year cannot be a neighbour (nor use up one of the 50 slots)
+  const seen = opts.asOfYear === undefined ? null : await existedBy([...new Set(found.flatMap((h) => [h.id, h.parent]))], opts.asOfYear, { signal });
   const all = new Map<string, Hit>();
-  for (const h of [...found, ...familyHits]) {
+  for (const h of [...found.filter((x) => !seen || seen.has(x.id) || seen.has(x.parent)), ...familyHits]) {
     if (opts.excludeSelf && own.has(h.parent)) continue;
     const old = all.get(h.id);
     if (!old || h.sim > old.sim) all.set(h.id, h);
@@ -120,7 +126,7 @@ export async function collectEvidence(smiles: string, opts: CollectOpts = {}): P
   const idsOf = (hs: Hit[]) => [...new Set(hs.flatMap((h) => [h.id, h.parent]))];
   const ownIds = idsOf(hits.filter((h) => own.has(h.parent)));
   const neighbourIds = idsOf(hits.filter((h) => !own.has(h.parent))).filter((id) => !ownIds.includes(id));
-  const acts: Activity[] = [...await fetchActivities(ownIds, 2, { signal }), ...await fetchActivities(neighbourIds, 3, { signal })];
+  const acts: Activity[] = [...await fetchActivities(ownIds, 2, { signal, asOfYear: opts.asOfYear }), ...await fetchActivities(neighbourIds, 3, { signal, asOfYear: opts.asOfYear })];
   return { evidence: { family, hits, acts, source, note }, inchiKey };
 }
 

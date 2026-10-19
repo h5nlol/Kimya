@@ -37,3 +37,7 @@ server/data/
 server/.pytest_cache/
 __pycache__/
 *.pyc
+
+# ADME/targets bench: downloaded datasets and API caches
+bench/adme-targets/cache/
+bench/adme-targets/data/

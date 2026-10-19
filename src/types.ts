@@ -145,6 +145,7 @@ export type Adme = {
   rules: AdmeRule[];
   alerts: AlertHit[];
   egg: { gi: boolean; bbb: boolean };   // inside HIA white / BBB yolk ellipse
+  charged: boolean;                     // the analysed fragment has a charged atom that is not balanced by a neighbour (ion, salt form); solubility equations are for neutral molecules
   formula: string; mw: number; heavy: number; aromHeavy: number; fsp3: number; rotb: number; hba: number; hbd: number;
   mlogp: number; consensus: number;     // Moriguchi; mean of WLOGP and MLOGP (the two methods computed here)
   esol: Solubility; ali: Solubility;    // both use the consensus logP

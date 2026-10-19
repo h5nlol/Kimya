@@ -61,6 +61,7 @@ function SourcePopover({ v }: { v: AdmeValue }) {
   return (
     <div className="apop" role="note">
       <p><strong>{v.source.tool} {v.source.version}</strong>. {KIND_TEXT[v.kind]}</p>
+      {v.note && <p>{v.note}</p>}
       {v.source.citation && <p className="cite">{v.source.citation}</p>}
       {doi && <p className="cite"><a href={doi.href} target="_blank" rel="noopener noreferrer">doi:{doi.text}<ExternalLink size={11} aria-hidden /></a></p>}
       {link && <p className="cite"><a href={link} target="_blank" rel="noopener noreferrer">Open the source record<ExternalLink size={11} aria-hidden /></a></p>}
@@ -84,6 +85,13 @@ export function AdmeServerResults({ res, local, stale }: { res: AdmeResponse; lo
     let g = groups.find((x) => x.name === v.group);
     if (!g) groups.push((g = { name: v.group, items: [] }));
     g.items.push(v);
+  }
+  // Lead with the most accurate value (bench/adme-targets/REPORT.md section 3): a measurement, then PubChem's XLOGP3, then the Crippen estimate, then logD.
+  const LIPO_ORDER = ['pubchem_exp_logp', 'pubchem_xlogp3', 'logp'];
+  const lipo = groups.find((x) => x.name === 'Lipophilicity');
+  if (lipo) {
+    const rank = (v: AdmeValue) => { const i = LIPO_ORDER.indexOf(v.key); return i < 0 ? LIPO_ORDER.length : i; };
+    lipo.items = lipo.items.map((v, i) => ({ v, i })).sort((a, b) => rank(a.v) - rank(b.v) || a.i - b.i).map((x) => x.v);
   }
   const anyLocal = res.values.some((v) => localCounterpart(v, local));
 

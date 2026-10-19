@@ -10,7 +10,7 @@ export type ValueKind = 'computed' | 'model' | 'experimental';
 export type AdmeValue = {
   group: string; key: string; label: string;
   value: number | string | boolean | null; unit?: string;
-  kind: ValueKind; source: Source; url?: string;
+  kind: ValueKind; source: Source; url?: string; note?: string;
 };
 export type AdmeResponse = {
   input: { smiles: string; canonical: string };
@@ -65,6 +65,7 @@ export function parseAdme(x: unknown): AdmeResponse {
       kind: (v.kind === 'model' || v.kind === 'experimental' ? v.kind : 'computed') as ValueKind,
       source: { tool: String(s.tool ?? 'unknown'), version: String(s.version ?? ''), citation: s.citation ? String(s.citation) : undefined, doi: s.doi ? String(s.doi) : undefined, url: s.url ? String(s.url) : undefined },
       url: typeof v.url === 'string' ? v.url : undefined,
+      note: typeof v.note === 'string' && v.note ? v.note : undefined,
     } satisfies AdmeValue;
   });
   const inp = isObj(x.input) ? x.input : {};

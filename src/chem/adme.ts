@@ -104,6 +104,17 @@ function formulaOf(doc: Doc, h: number): string {
   return order.map((e) => e + (c.get(e)! > 1 ? c.get(e) : '')).join('') + sign;
 }
 
+/** A charged atom with no oppositely charged neighbour (nitro and N-oxide pairs do not count): the molecule is an ion or a salt form, not a neutral molecule. */
+export function hasIonicCharge(doc: Doc): boolean {
+  const charge = new Map(doc.atoms.map((a) => [a.id, a.charge]));
+  const paired = new Set<number>();
+  for (const b of doc.bonds) {
+    const x = charge.get(b.a) ?? 0, y = charge.get(b.b) ?? 0;
+    if (x * y < 0) { paired.add(b.a); paired.add(b.b); }
+  }
+  return doc.atoms.some((a) => a.charge !== 0 && !paired.has(a.id));
+}
+
 const ACIDS = ['[CX3](=O)[OX2H1,OX1-]', '[SX4](=O)(=O)[OX2H1,OX1-]', '[PX4](=O)[OX2H1,OX1-]', '[nH]1nnnc1', 'c1nn[nH]n1', 'C(=O)[NH]S(=O)(=O)'];
 const BASES = ['[NX3;!$(NC=[O,S,N]);!$(N-a);!$(N-[SX4]);!$(N-[#7,#8]);!$(N-C=C);!$(N-C#N)]([#6])', '[NX4+;!$([N+][O-])]', '[NX3;!$(NC=O)][CX3]=[NX2;!$(N-a)]'];
 /** Anion at pH 7.4 for the bioavailability score: more acidic groups (carboxylic, sulfonic, phosphonic, tetrazole, acylsulfonamide) than basic ones (amines, amidines). */
@@ -176,7 +187,7 @@ export function analyzeAdme(full: Doc): Adme | null {
 
     const out: Adme = {
       smiles, wlogp: v.wlogp, tpsa: v.tpsa, mr: v.mr, rules: rl, alerts: [...pains, ...brenk], egg: eggTest(v.tpsa, v.wlogp),
-      formula: formulaOf(doc, d.NumAtoms - heavy), mw: v.mw, heavy, aromHeavy, fsp3: d.FractionCSP3, rotb: v.rotb, hba, hbd: v.hbd,
+      charged: hasIonicCharge(doc), formula: formulaOf(doc, d.NumAtoms - heavy), mw: v.mw, heavy, aromHeavy, fsp3: d.FractionCSP3, rotb: v.rotb, hba, hbd: v.hbd,
       mlogp: mlog, consensus: logp,
       esol: solubility(esolS, v.mw), ali: solubility(aliLogS(logp, v.tpsa), v.mw), logKp: potts(logp, v.mw),
       bioscore: bioavailabilityScore(rl[0].pass, isAnion(R, mol), v.tpsa), leadlike: leadlike(v.mw, logp, v.rotb),

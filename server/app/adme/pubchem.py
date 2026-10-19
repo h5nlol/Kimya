@@ -102,7 +102,8 @@ def lookup(canonical_smiles: str, client: httpx.Client | None = None) -> tuple[l
                 rows.append({
                     "group": "Lipophilicity", "key": "pubchem_xlogp3", "label": "XLogP3 (PubChem)",
                     "value": float(props["XLogP"]), "unit": None, "kind": "experimental",
-                    "note": f"PubChem CID {cid}. A calculated value deposited by PubChem (XLOGP3), not a measurement.",
+                    "note": f"PubChem CID {cid}. A calculated value deposited by PubChem (XLOGP3), not a measurement. The most accurate logP here: typical error +-0.5 log units on approved drugs (+-1.3 above MW 500), "
+                            "but the method was fitted on PhysProp-type data, so new structures can do worse.",
                     "source": _source(page, "xlogp3"),
                 })
 
