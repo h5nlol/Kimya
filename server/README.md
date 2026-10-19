@@ -57,11 +57,13 @@ A PubChem failure is a `warnings` entry, never an error, and such a response is 
  "ligand_smiles": "CC(C)(C)NC(=O)[C@@H]1CN(...)",
  "cocrystal_ligand": "MK1",
  "box": {"center": [11.6, 22.5, 5.9], "size": [24, 19, 18]},
- "seed": 42, "exhaustiveness": 8, "engine": "vina"}
+ "seed": 42, "exhaustiveness": 8, "engine": "auto"}
 ```
 `receptor` is `{pdb_id}` or `{pdb_text}`. `box` wins over `cocrystal_ligand`; with neither, the server centres the box on
 the largest drug-like hetero group in the file, and fails with a clear message if there is none. `exhaustiveness` is 1 to 32.
-`engine` is `vina` or `gnina`. Returns `{"job_id", "status", "position"}` at once (15 ms).
+`engine` is `auto` (the default), `gnina` or `vina`. `auto` = GNINA (Vina-style search + CNN rescoring, poses ranked by CNN pose score) when it is installed,
+except that a box containing a zinc atom goes to `vina` with AutoDock4Zn scoring (the AutoDock-Vina project's own zinc procedure; GNINA documents none, and a
+`gnina` job with zinc in the box carries a warning saying so); without GNINA, `auto` means `vina`. `result.engine` says what ran. Returns `{"job_id", "status", "position"}` at once (15 ms).
 
 An identical job (same receptor, ligand, box, seed, exhaustiveness, engine, tool versions) returns the existing job,
 with its `result` if it is done, and does not count against the rate limit.
@@ -88,7 +90,9 @@ with its `result` if it is done, and does not count against the rate limit.
 * `interactions[i]` belongs to `poses[i]`; the top 3 poses are analysed, the rest are `[]`.
 * Interaction `type`: `hydrogen_bond`, `hydrophobic`, `salt_bridge`, `pi_stacking`, `pi_cation`, `halogen_bond`, `water_bridge`, `metal_complex`.
   `ligand_atoms` are 1-based atom numbers in that pose's SDF. Extra fields: `resname`, `resnr`, `ligand_xyz`, `protein_xyz` (points for Mol* distance lines).
-* Poses include hydrogens (V2000). `score_kcal` is the engine's score; for GNINA `cnn_score`/`cnn_affinity` come from the CNN rescoring.
+* Poses include hydrogens (V2000). `score_kcal` is the engine's score (for GNINA: the Vina-style `minimizedAffinity`). For GNINA the poses are ranked by
+  `cnn_score` (CNN pose score, 0 to 1, higher = more likely a good pose; what the GNINA papers use to pick the pose) and each pose also has `cnn_affinity`
+  (GNINA's predicted affinity as pK = -log10 K, so 8.9 = 1.3 nM) and `cnn_affinity_kcal` (= -1.3642 x pK, the same as a free energy at 298 K).
 * `warnings` is shown to the student: e.g. zinc in the box but no AutoGrid, cofactors left out, PLIP failure.
 
 ## What runs, step by step
@@ -97,6 +101,7 @@ with its `result` if it is done, and does not count against the rate limit.
 |---|---|---|
 | Fetch | RCSB `files.rcsb.org` | PDB format, or mmCIF converted with gemmi for entries that have no PDB file |
 | Clean | Kimya filter | first model, first altloc, input hydrogens dropped; waters, crystallisation additives (port of `src/protein/additives.ts`), the bound ligand and unknown hetero groups removed; **metals Zn, Mg, Fe, Mn, Ca, Cu kept**; modified residues PDBFixer knows (MSE ...) become standard |
+| Cofactors | Kimya filter | HEM, NAD/NAP/NDP, FAD/FMN, SAM/SAH, ATP/ADP ... (list in `app/dock/additives.py`) with an atom within 8 A of the box are **kept** (the group the box was built around is not). They bypass PDBFixer/OpenMM (no templates) and are appended to the receptor as crystal HETATM records without hydrogens. **GNINA** reads them as they are (its CNN and Vina terms are atom-type based; no template needed). **Vina / AutoDock4Zn**: Meeko 0.8 builds a residue template for each unknown non-covalent hetero group from the PDB Chemical Component Dictionary (`files.rcsb.org/ligands`, hydrogens and Gasteiger charges included; this is Meeko's documented route, not ours) so NADPH, ADP, FAD ... enter the PDBQT. Meeko cannot do metal centres: heme (HEM) and Fe-S clusters stay out of the Vina receptor and a warning says so. PLIP still sees the protein only |
 | Repair | PDBFixer + OpenMM `Modeller.addHydrogens` (pH 7.4) | missing heavy atoms added, chain gaps left as gaps. His/Cys bound to a metal (< 2.7 A) get the variant without a proton on the binding atom, so no hydrogen points into the zinc |
 | Hydrogens / Meeko retry | seeded | PDBFixer and OpenMM place atoms with random numbers; both are seeded with the job seed so the same job gives the same receptor. If Meeko still cannot template a residue (a hydrogen landed on a neighbour), hydrogens are placed again with the next seed, up to 5 attempts, and the prep log says so. A C-terminal OXT that PDBFixer put within 2.2 A of the C-alpha is removed |
 | Receptor PDBQT | Meeko `mk_prepare_receptor --read_pdb` | residues Meeko cannot template are deleted on a retry and the log says so |
@@ -104,17 +109,18 @@ with its `result` if it is done, and does not count against the rate limit.
 | Box | `computeDockingBox` port | co-crystal ligand bounding box + 4.5 A per face, each side clamped to 16-26 A. If an entry holds several copies of the ligand, the copy with the most protein contacts is used |
 | Vina | `vina` 1.2.7 Python bindings | seeded; 9 poses |
 | Zinc | If a Zn atom lies inside the box: AutoDock4Zn exactly as the official AutoDock-Vina "docking with zinc metalloproteins" page: `zinc_pseudo.py` (vendored, unchanged) -> GPF (same keywords as `prepare_gpf4zn.py`, written by us because that script needs the ADFR suite) -> `autogrid4` -> Vina `sf_name="ad4"` on the maps. Without `autogrid4` it falls back to plain Vina and says so in `warnings` |
-| GNINA | `gnina` 1.3.3 CPU (`--no_gpu`), `--cnn_scoring rescore`, explicit box | only if the binary runs |
+| GNINA | `gnina` 1.3.3 (official release binary) on CPU (`--no_gpu`), explicit box, `--cnn_scoring rescore` (GNINA's default: Vina-style Monte Carlo search, the final poses are rescored by the default CNN ensemble), `--pose_sort_order CNNscore`, exhaustiveness and seed from the request, 9 poses | the image carries the binary and the NVIDIA runtime libraries it is linked against (see Image size) |
 | Interactions | PLIP 3.0.1 | each pose is written as residue `LIG` (chain Z) after the prepared receptor; top 3 poses |
 
-Deliberate limits (all visible to the user): no loop modelling; **cofactors (HEM, NAD, FAD ...) are not kept in the docked
-receptor** (Meeko has no template for them and they lack hydrogens), with a warning; the ligand's protonation state comes
-from Dimorphite-DL, so a sulfonamide such as acetazolamide is docked neutral.
+Deliberate limits (all visible to the user): no loop modelling; cofactors are kept but get no hydrogens of their own in the GNINA receptor
+(their H-bond donors are therefore typed as non-donors), and heme is left out of the Vina receptor, with a warning; the ligand's protonation state
+comes from Dimorphite-DL, so a sulfonamide such as acetazolamide is docked neutral.
 
 ## Limits and abuse protection
 
 * SMILES at most 500 characters, at most 200 heavy atoms; receptor at most 15 000 non-water atoms (`pdb_text` at most 3 MB). A larger PDB entry is cut down to the chains that have an atom within 10 A of the box (COX-2 dimer, neuraminidase tetramer), with a warning; if that is still too big the job fails.
-* Per client IP: 30 `/adme` requests per minute, 6 new docking jobs per hour (identical cached jobs are free).
+* Per client IP: 30 `/adme` requests per minute, `KIMYA_DOCK_PER_HOUR` (default 6) new docking jobs per hour (identical cached jobs are free).
+  For a benchmark run raise it on the app and put it back afterwards: `az containerapp update -g kimya-rg -n kimya-server --set-env-vars KIMYA_DOCK_PER_HOUR=100`, then `... =6`.
   Because the Space is private and reached through the Vercel proxy, the proxy should send the browser's address in the
   `X-Kimya-Client-Ip` header (header name configurable); without it the limit applies per proxy IP, i.e. to the whole class.
 * Results are cached in SQLite, keyed by SHA-256 of the canonical inputs plus the versions of the tools involved
@@ -229,16 +235,20 @@ A university server uses the same image: `docker build -t kimya-server server/ &
 
 ### Image size (estimate)
 
-About 1.8 GB without GNINA (Python slim 0.15 GB, site-packages about 1.5 GB of which CPU torch 0.55 GB, OpenMM 0.07, SciPy 0.12, pandas/sklearn 0.12, RDKit 0.03),
-about 3.9 GB with the GNINA binary (2.06 GB). Measured on the dev machine: 1.4 GB of site-packages on Windows; not built here (no Docker).
+Measured in the Azure registry (compressed layers): 0.59 GB without GNINA (about 1.8 GB on disk: Python slim 0.15 GB, site-packages about 1.5 GB of which CPU torch 0.55 GB),
+3.28 GB with GNINA 1.3.3 (about 5.8 GB on disk: the 2.06 GB binary plus about 1.9 GB of NVIDIA runtime libraries, see below). `--build-arg INSTALL_GNINA=0` gives the small image
+(`/health` then lists no `gnina`, and `engine: "auto"` means Vina).
+
+GNINA's release binary (`gnina.cuda12.8.static`) is linked against NVIDIA's CUDA 12 runtime libraries (cuDNN 9, cuBLAS, cuSPARSE, cuFFT, cuSOLVER, nvJitLink) even for CPU use; it runs
+with `--no_gpu` on a host without a GPU or driver as soon as those libraries can be found. The Dockerfile gets them from NVIDIA's PyPI wheels (pinned), keeps only the seven that
+the binary lists as dependencies and drops cuDNN's engine libraries (1.2 GB, `dlopen`ed only for a GPU call). The binary's SHA-256 is checked, and the build fails if `gnina --version` does not start.
 
 ### Untested until the first build
 
-Everything under "Linux only": the `vina` wheel run, AutoGrid4 compile and `--version`, the AutoDock4Zn maps + Vina `ad4` run,
-GNINA start-up on a CPU-only host, PLIP with the Linux OpenBabel (it was run here with a stub for the InChI key, which Windows lacks),
-and the whole Dockerfile. The build contains a smoke test (`smoke_test.py`) that fails the build if a tool does not import,
-OpenBabel lacks InChI, or the Vina wheel does not load. Validation after the first deploy: `pytest -m "slow and linux_only"` in the container,
-then the 12-drug redocking benchmark (`bench/`) against the server (goal: at least 10 of 12 top-1 poses within 2 A, acetazolamide included).
+Done since (see `bench/REPORT.md` section 8): the Linux-only tools all run in the image (Vina, AutoGrid4 + AutoDock4Zn, GNINA, PLIP) and the 12-drug redocking benchmark was
+run against the deployed server twice (Vina; GNINA default). Result: top-1 within 2 A for 6/12 (Vina) and 7/12 (GNINA), best of 3 for 8/12 and 9/12. The original goal
+(at least 10 of 12 top-1 poses within 2 A, acetazolamide included) is **not met**. The deploy gate (`server/ci/dock_check.py`) redocks MK1 into 1HSG with the default engine
+(GNINA, top-1 within 2 A, about 3.8 minutes on the runner at 2 CPUs / 4 GiB).
 
 ## OPERA (NIEHS/EPA): not included
 
