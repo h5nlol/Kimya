@@ -188,7 +188,9 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
     labCache.current = { doc, an: analysisRef.current, k, v };
     return v;
   };
-  const hitAt = (m: Pt, touch: boolean): Hover => G.hitTest(st.current.doc, m.x, m.y, tolFor(touch), labelHits(st.current.doc));
+  const hitAt = (m: Pt, touch: boolean): Hover => touch
+    ? G.hitTestTouch(st.current.doc, m.x, m.y, PX_PER_UNIT * st.current.view.zoom, labelHits(st.current.doc))
+    : G.hitTest(st.current.doc, m.x, m.y, tolFor(false), labelHits(st.current.doc));
   const setHover = (h: Hover) => {
     if (sameHover(lastHover.current, h)) return;
     lastHover.current = h;
@@ -208,6 +210,26 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
     el.addEventListener('wheel', f, { passive: false });
     return () => el.removeEventListener('wheel', f);
   }, [dispatch]);
+
+  // No text selection / loupe / callout / page gestures on the canvas (iOS Safari + Android Chrome). Our pointer gestures need none of them.
+  useEffect(() => {
+    const el = svg.current!;
+    const stop = (e: Event) => e.preventDefault();
+    // touchstart is left alone while the Text tool is active: its focus-on-trailing-click trick needs the compat click
+    const ts = (e: TouchEvent) => { if (st.current.tool !== 'text' && e.cancelable) e.preventDefault(); };
+    el.addEventListener('selectstart', stop);
+    el.addEventListener('contextmenu', stop);
+    el.addEventListener('dragstart', stop);
+    el.addEventListener('gesturestart', stop);
+    el.addEventListener('touchstart', ts, { passive: false });
+    return () => {
+      el.removeEventListener('selectstart', stop);
+      el.removeEventListener('contextmenu', stop);
+      el.removeEventListener('dragstart', stop);
+      el.removeEventListener('gesturestart', stop);
+      el.removeEventListener('touchstart', ts);
+    };
+  }, []);
 
   // centre the model origin on first mount; afterwards keep the model point at the canvas centre when the size changes
   useEffect(() => {
@@ -474,6 +496,7 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
       timer.current = window.setTimeout(() => {
         if (g.current?.kind !== 'press') return;
         g.current = { kind: 'none' };
+        try { window.getSelection()?.removeAllRanges(); } catch { /* ignore */ }
         ctxCb.current(t);
       }, 500);
     } else if (touch && !handleHit && tool0 === 'select') {
@@ -633,7 +656,7 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
         onPointerLeave={() => { if (!g.current) { setHover(null); setHovObj(null); setTplAt(null); } }}
         onDoubleClick={onDoubleClick}
         onContextMenu={onCtx}
-        style={{ width: '100%', height: '100%', display: 'block', touchAction: 'none', userSelect: 'none', background: 'var(--canvas-bg)', cursor: state.tool === 'select' ? 'default' : state.tool === 'text' ? 'text' : state.tool === 'pan' ? 'grab' : 'crosshair' }}
+        style={{ width: '100%', height: '100%', display: 'block', touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none', background: 'var(--canvas-bg)', cursor: state.tool === 'select' ? 'default' : state.tool === 'text' ? 'text' : state.tool === 'pan' ? 'grab' : 'crosshair' }}
       >
         {gridStep >= 10 && (
           <>

@@ -1,15 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Dispatch } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import type { Action, ContextTarget, Doc } from '../types';
+import type { Action, BondStereo, ContextTarget, Doc } from '../types';
 import { withAtomColor } from '../chem/colors';
-import { bringToFront, deleteObjects, sendToBack } from '../chem/model';
+import { bringToFront, deleteObjects, sendToBack, setStereo } from '../chem/model';
 import { liveEditText } from '../sketcher/Canvas';
 import { ColorSwatches } from './AtomSection';
 import { elColor } from './tools';
 import { useDialog } from './useDialog';
 
 const QUICK = ['C', 'N', 'O', 'S', 'F', 'Cl', 'Br'];
+const STEREOS: [BondStereo, string][] = [['none', 'Plain'], ['up', 'Wedge'], ['down', 'Hash']];
 const ORDERS: [1 | 2 | 3, string][] = [[1, 'Single'], [2, 'Double'], [3, 'Triple']];
 
 type Props = {
@@ -122,12 +123,21 @@ export function ContextMenu({ target, doc, dispatch, onClose, phone, selection }
           {colorOpen && <ColorSwatches value={atom?.color} onPick={setColor} phone={phone} canReset={doc.atoms.some((a) => colorIds.includes(a.id) && !!a.color)} />}
         </>
       ) : (
-        ORDERS.map(([order, label]) => (
-          <button
-            key={order} type="button" role="menuitemradio" aria-checked={bond?.order === order} className="menu-item"
-            onClick={() => run({ type: 'setBondOrder', id: target.id, order })}
-          >{label}</button>
-        ))
+        <>
+          {ORDERS.map(([order, label]) => (
+            <button
+              key={order} type="button" role="menuitemradio" aria-checked={bond?.order === order} className="menu-item"
+              onClick={() => run({ type: 'setBondOrder', id: target.id, order })}
+            >{label}</button>
+          ))}
+          <div className="menu-sep" role="separator" />
+          {STEREOS.map(([st, label]) => (
+            <button
+              key={st} type="button" role="menuitemradio" aria-checked={(bond?.stereo ?? 'none') === st} className="menu-item"
+              onClick={() => run({ type: 'commit', doc: setStereo(doc, target.id, st) })}
+            >{label}</button>
+          ))}
+        </>
       )}
       {!object && <div className="menu-sep" role="separator" />}
       {!object && <button type="button" role="menuitem" className="menu-item danger" onClick={() => run(del)}>Delete</button>}

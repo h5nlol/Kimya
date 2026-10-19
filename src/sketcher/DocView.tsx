@@ -247,7 +247,7 @@ function DocViewBody({ doc, scale, marks, analysis, showStereo, scheme = 'cpk', 
           {doc.atoms.filter((a) => marks?.hovAtoms?.has(a.id)).map((a) => atomShape(a))}
         </g>
       )}
-      {doc.bonds.map((b) => <g key={b.id}>{bondShape(b)}</g>)}
+      {doc.bonds.map((b) => <g key={b.id} data-bond-id={b.id} data-order={b.order} data-stereo={b.stereo} data-sel={marks?.selBonds?.has(b.id) ? 1 : undefined}>{bondShape(b)}</g>)}
       {/* valence-error rings, labels */}
       {doc.atoms.map((a) => {
         const P = S(a);

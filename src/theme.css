@@ -147,6 +147,10 @@ h1, h2, h3, p { margin: 0; }
 .canvas-wrap { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; background: var(--canvas-bg); overflow: hidden; }
 .app-body > .canvas-wrap, .app-body > .pane3d:not(.phone) { width: 0; }
 .canvas-wrap > svg { position: absolute; inset: 0; }
+/* canvas + overlays: no text selection, loupe or callout on iOS/Android long-press; inputs stay selectable */
+.canvas-wrap, .canvas-wrap * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.canvas-wrap textarea, .canvas-wrap input { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+.canvas-wrap > svg, .canvas-wrap > :not(textarea):not(input) { touch-action: none; }
 
 .menubar {
   display: flex; align-items: center; height: 32px; padding: 0 4px; flex: none;

@@ -88,3 +88,23 @@ describe('Q4 contrast', () => {
     });
   }
 });
+
+describe('touch hit-test (44 px targets)', () => {
+  const k = PX_PER_UNIT;
+  const doc = benzene();
+  const [p, q] = [doc.atoms[0], doc.atoms[1]];
+  const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+  const ux = (q.x - p.x) / BOND_LEN, uy = (q.y - p.y) / BOND_LEN;
+  it('the middle of a bond is a bond hit, also 20 px off the line', () => {
+    expect(G.hitTestTouch(doc, mid.x, mid.y, k)?.kind).toBe('bond');
+    expect(G.hitTestTouch(doc, mid.x - (uy * 20) / k, mid.y + (ux * 20) / k, k)?.kind).toBe('bond');
+  });
+  it('atoms win only near the ends', () => {
+    expect(G.hitTestTouch(doc, p.x + (ux * 8) / k, p.y + (uy * 8) / k, k)).toEqual({ kind: 'atom', id: p.id });
+    expect(G.hitTestTouch(doc, p.x + (ux * 20) / k, p.y + (uy * 20) / k, k)?.kind).toBe('bond');
+  });
+  it('misses beyond 22 px', () => {
+    expect(G.hitTestTouch(doc, mid.x, mid.y + 5 / k, k)).not.toBeNull();
+    expect(G.hitTestTouch(doc, 0, 0, k)).toBeNull();
+  });
+});

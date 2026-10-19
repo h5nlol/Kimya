@@ -45,6 +45,45 @@ function segDist(px: number, py: number, a: Pt, b: Pt): number {
   return Math.hypot(px - a.x - t * dx, py - a.y - t * dy);
 }
 
+/** Touch hit target radius in screen px (44 px targets). */
+export const TOUCH_R = 22;
+
+/**
+ * Touch hit-test in screen-sized targets: bonds and atoms both reach TOUCH_R px, but an atom only wins within 28% of its
+ * shortest bond (so the middle of a bond is always a bond hit, never swallowed by the neighbouring atoms). `k` = px per model unit.
+ */
+export function hitTestTouch(doc: Doc, x: number, y: number, k: number, lab?: LabelHits): Hover {
+  const R = TOUCH_R / k, at = new Map(doc.atoms.map((p) => [p.id, p]));
+  const minBond = new Map<number, number>();
+  for (const b of doc.bonds) {
+    const p = at.get(b.a), q = at.get(b.b);
+    if (!p || !q) continue;
+    const l = Math.hypot(p.x - q.x, p.y - q.y);
+    for (const id of [b.a, b.b]) minBond.set(id, Math.min(minBond.get(id) ?? Infinity, l));
+  }
+  let ba: number | null = null, bd = Infinity;
+  for (const a of doc.atoms) {
+    const d = Math.hypot(a.x - x, a.y - y);
+    let hit = d <= Math.min(R, 0.28 * (minBond.get(a.id) ?? Infinity));
+    const bx = lab?.boxes.get(a.id);
+    if (!hit && bx) {
+      const px = (x - a.x) * k, py = (y - a.y) * k;
+      hit = px >= bx.x0 - 6 && px <= bx.x1 + 6 && py >= bx.y0 - 6 && py <= bx.y1 + 6;
+    }
+    if (hit && d < bd) { ba = a.id; bd = d; }
+  }
+  if (ba !== null) return { kind: 'atom', id: ba };
+  let best: Hover = null;
+  bd = R;
+  for (const b of doc.bonds) {
+    const p = at.get(b.a), q = at.get(b.b);
+    if (!p || !q) continue;
+    const d = segDist(x, y, p, q);
+    if (d <= bd) { best = { kind: 'bond', id: b.id }; bd = d; }
+  }
+  return best;
+}
+
 /** Atoms win over bonds. */
 export function hitTest(doc: Doc, x: number, y: number, tol = 1, lab?: LabelHits): Hover {
   const a = hitAtom(doc, x, y, tol, [], lab);
