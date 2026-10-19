@@ -57,14 +57,14 @@ jobs:
           mkdir -p bench/docking/data && cd bench/docking/data
           curl -fsSL -o pb.zip https://zenodo.org/api/records/8278563/files/posebusters_paper_data.zip/content
           unzip -q pb.zip -d zip && rm pb.zip
-          cd ../../.. && chmod -R a+rwX bench/docking
+          cd ../../.. && chmod -R a+rwX bench
       - name: Run shard ${{ matrix.shard }}
         run: |
           docker run --rm --cpus 2 --memory 4g --memory-swap 4g \
-            -v "$PWD/server/app:/home/user/app/app:ro" -v "$PWD/bench/docking:/bench" \
+            -v "$PWD/server/app:/home/user/app/app:ro" -v "$PWD/bench:/bench" \
             -e RUN_ID="${{ inputs.run_id }}" -e SET="${{ inputs.set }}" -e SHARD="${{ matrix.shard }}" -e NSHARDS="${{ inputs.nshards }}" \
-            -e X='${{ inputs.x }}' -e IDS="${{ inputs.ids }}" -e LOCAL=/bench/data -e WORK=/tmp/bench -e PYTHONPATH=/home/user/app \
-            --entrypoint sh "$IMAGE" -c 'python /bench/prepare_sets.py ${{ inputs.set }} >/dev/null && python /bench/run_batch.py'
+            -e X='${{ inputs.x }}' -e IDS="${{ inputs.ids }}" -e LOCAL=/bench/docking/data -e WORK=/tmp/bench -e PYTHONPATH=/home/user/app \
+            --entrypoint sh "$IMAGE" -c 'python /bench/docking/prepare_sets.py ${{ inputs.set }} >/dev/null && python /bench/docking/run_batch.py'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

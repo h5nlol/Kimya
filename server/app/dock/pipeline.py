@@ -5,12 +5,14 @@ from pathlib import Path
 from typing import Callable
 
 from rdkit import Chem
+from rdkit.Chem import rdMolDescriptors
 
 from ..citations import cite, url_for
 from ..config import Settings
 from ..versions import python_tools, autogrid_version, gnina_version
 from . import engines, interactions, ligand as ligand_mod, receptor as receptor_mod
-from .box import box_from_coords, contains, validate_box
+from ..adme.species import major_species_ph74
+from .box import box_from_coords, box_rg, contains, validate_box
 from .rcsb import fetch_pdb_text
 from .additives import WATERS
 
@@ -99,6 +101,15 @@ def run(
         box = box_from_coords(ref.coords)
         log("box", "Kimya", None, f"around {ref.label} ({ref.n_heavy} heavy atoms) + 4.5 A per side, clamped 16-26 A: center {box['center']}, size {box['size']}")
 
+    lig = None
+    if x.get("box") == "rg" and not req.get("box"):   # Feinstein & Brylinski 2015: cube edge 2.857 x radius of gyration of the docked ligand
+        lig = lig or ligand_mod.prepare(req["ligand_smiles"], seed, log, settings.max_smiles)
+    if x.get("exh_rule") == "rot":   # exhaustiveness grows with the number of rotatable bonds
+        exhaustiveness = int(min(32, max(8, 2 * rdMolDescriptors.CalcNumRotatableBonds(Chem.RemoveHs(lig.mol)))))
+        log("exhaustiveness", "Kimya", None, f"exhaustiveness {exhaustiveness} for {rdMolDescriptors.CalcNumRotatableBonds(Chem.RemoveHs(lig.mol))} rotatable bonds")
+        box = box_rg(box["center"], lig.mol, x.get("rg_min", 10.0))
+        log("box", "Kimya", None, f"cube of 2.857 x Rg of the ligand (Feinstein & Brylinski 2015): size {box['size']}")
+
     if filt.n_heavy > settings.max_receptor_atoms:  # big assemblies: dock into the subunit(s) that form the site
         full = filt.n_heavy
         filt, chains = receptor_mod.restrict_to_site(filt, box)
@@ -128,7 +139,8 @@ def run(
         warnings.append("The box contains zinc. GNINA's CNN knows zinc atoms but there is no AutoDock4Zn-style coordination term in its search; "
                         "engine \"vina\" would use AutoDock4Zn.")
 
-    rec_prep = receptor_mod.prepare(filt, job_dir / "receptor", log, seed, cofactors, cofactors_in_pdbqt=engine != "gnina")
+    rec_prep = receptor_mod.prepare(filt, job_dir / "receptor", log, seed, cofactors, cofactors_in_pdbqt=engine != "gnina",
+                                  meeko=not (engine == "gnina" and x.get("no_meeko")))
     if rec_prep.cofactors and engine != "gnina":
         lost = [c for c in rec_prep.cofactors if c not in rec_prep.cofactors_pdbqt]
         if lost:
@@ -137,7 +149,10 @@ def run(
 
     # 3. ligand -----------------------------------------------------------------------------------
     progress("preparing ligand")
-    lig = ligand_mod.prepare(req["ligand_smiles"], seed, log, settings.max_smiles)
+    lig = lig or ligand_mod.prepare(req["ligand_smiles"], seed, log, settings.max_smiles)
+    if x.get("exh_rule") == "rot":   # exhaustiveness grows with the number of rotatable bonds
+        exhaustiveness = int(min(32, max(8, 2 * rdMolDescriptors.CalcNumRotatableBonds(Chem.RemoveHs(lig.mol)))))
+        log("exhaustiveness", "Kimya", None, f"exhaustiveness {exhaustiveness} for {rdMolDescriptors.CalcNumRotatableBonds(Chem.RemoveHs(lig.mol))} rotatable bonds")
 
     if x.get("prep_only"):
         return {"prep_only": True, "smiles_docked": lig.smiles_docked, "prep_log": log.entries, "warnings": warnings, "box": box}
@@ -147,10 +162,33 @@ def run(
     cnn_note = None
     if engine == "gnina":
         scoring = "gnina"
-        raw = engines.run_gnina(settings.gnina, rec_prep.dock_pdb_path or rec_prep.pdb_path, lig.sdf, box, seed, exhaustiveness,
-                                settings.cpus, job_dir, settings.gnina_timeout_s)
+        n_modes, cnn_mode = int(x.get("num_modes", engines.N_POSES)), x.get("cnn", "rescore")
+        variants = [("A", lig.sdf)]     # the prepared ligand: major species at pH 7.4, one conformer
+        if x.get("species") == "multi" or int(x.get("confs", 1)) > 1:
+            states = [lig.smiles_docked]
+            if x.get("species") == "multi":
+                from ..adme.chem import parse_smiles
+                _, canon = parse_smiles(req["ligand_smiles"], settings.max_smiles)
+                states += ligand_mod.other_protomers(canon, major_species_ph74(canon), int(x.get("max_species", 3)))
+            for si, st in enumerate(states):
+                base = lig.mol if si == 0 else ligand_mod.embed_state(st, seed)
+                mols = ligand_mod.ring_diverse_conformers(base, seed, int(x.get("confs", 1)))
+                for ci, m in enumerate(mols):
+                    if si == 0 and ci == 0:
+                        continue
+                    variants.append((f"S{si}C{ci}", ligand_mod.sdf_block(m, f"S{si}C{ci}")))
+            log("variants", "Kimya", None, f"{len(variants)} starting structures: " + ", ".join(v[0] for v in variants))
+        raw = []
+        for vi, (label, sdf) in enumerate(variants):
+            got = engines.run_gnina(settings.gnina, rec_prep.dock_pdb_path or rec_prep.pdb_path, sdf, box, seed, exhaustiveness,
+                                    settings.cpus, job_dir, settings.gnina_timeout_s, n_modes, cnn_mode, tag=str(vi))
+            for p in got:
+                p.variant = label
+            raw += got
+        raw.sort(key=lambda p: -(p.cnn_score if p.cnn_score is not None else float("-inf")))
+        raw = raw[:max(n_modes, engines.N_POSES)] if len(variants) == 1 else raw[:max(n_modes, engines.N_POSES) * 2]
         log("dock", "GNINA", gnina_version(settings.gnina),
-            f"Vina-style search, CNN rescoring (default ensemble), exhaustiveness {exhaustiveness}, seed {seed}, {len(raw)} poses ranked by CNN pose score")
+            f"Vina-style search, CNN {cnn_mode} (default ensemble), exhaustiveness {exhaustiveness}, seed {seed}, {len(raw)} poses ranked by CNN pose score")
     elif zn_in_box and autogrid_version(settings.autogrid):
         scoring = "ad4zn"
         log("zinc", "Kimya", None, f"{len(zn_in_box)} zinc atom(s) inside the box: AutoDock4Zn scoring")
@@ -170,6 +208,7 @@ def run(
         entry = {
             "rank": i,
             "score_kcal": round(p.score_kcal, 3),
+            **({"variant": p.variant} if p.variant else {}),
             "sdf": pose_sdf(p.mol, i, p.score_kcal, {"CNNscore": p.cnn_score, "CNNaffinity": p.cnn_affinity}),
         }
         if p.cnn_score is not None:

@@ -34,6 +34,7 @@ class RawPose:
     mol: Chem.Mol             # with hydrogens, 3D pose
     cnn_score: float | None = None
     cnn_affinity: float | None = None
+    variant: str | None = None   # which starting structure of the ligand (protonation state / conformer) produced this pose
 
 
 # ---- poses from Vina PDBQT -> RDKit ----------------------------------------------------------------
@@ -162,16 +163,16 @@ def run_ad4zn(receptor_pdbqt: Path, ligand_pdbqt: str, box: dict, seed: int, exh
 # ---- GNINA ---------------------------------------------------------------------------------------
 
 def gnina_command(gnina: str, receptor_pdb: Path, ligand_sdf: Path, out_sdf: Path, box: dict, seed: int,
-                  exhaustiveness: int, cpus: int) -> list[str]:
+                  exhaustiveness: int, cpus: int, num_modes: int = N_POSES, cnn_scoring: str = "rescore") -> list[str]:
     c, s = box["center"], box["size"]
     return [
         gnina, "-r", str(receptor_pdb), "-l", str(ligand_sdf), "-o", str(out_sdf),
         "--center_x", f"{c[0]:.3f}", "--center_y", f"{c[1]:.3f}", "--center_z", f"{c[2]:.3f}",
         "--size_x", f"{s[0]:.1f}", "--size_y", f"{s[1]:.1f}", "--size_z", f"{s[2]:.1f}",
-        "--exhaustiveness", str(exhaustiveness), "--seed", str(seed), "--num_modes", str(N_POSES),
+        "--exhaustiveness", str(exhaustiveness), "--seed", str(seed), "--num_modes", str(num_modes),
         # The authors' recommended docking protocol: Vina-style search, CNN rescoring of the final poses with the default
         # ensemble, poses sorted by CNN pose score (these three are GNINA's defaults, passed explicitly so they cannot drift).
-        "--cnn_scoring", "rescore", "--pose_sort_order", "CNNscore", "--cpu", str(cpus), "--no_gpu",
+        "--cnn_scoring", cnn_scoring, "--pose_sort_order", "CNNscore", "--cpu", str(cpus), "--no_gpu",
     ]
 
 
@@ -189,16 +190,17 @@ def parse_gnina_sdf(path: Path) -> list[RawPose]:
 
 
 def run_gnina(gnina: str, receptor_pdb: Path, ligand_sdf_text: str, box: dict, seed: int, exhaustiveness: int,
-              cpus: int, workdir: Path, timeout: int) -> list[RawPose]:
+              cpus: int, workdir: Path, timeout: int, num_modes: int = N_POSES, cnn_scoring: str = "rescore",
+              tag: str = "") -> list[RawPose]:
     exe = shutil.which(gnina)
     if not exe:
         raise EngineError("GNINA is not installed on this server.")
-    wd = workdir / "gnina"
+    wd = workdir / ("gnina" + tag)
     wd.mkdir(parents=True, exist_ok=True)
     lig = wd / "ligand.sdf"
     lig.write_text(ligand_sdf_text)
     out = wd / "out.sdf"
-    cmd = gnina_command(exe, receptor_pdb, lig, out, box, seed, exhaustiveness, cpus)
+    cmd = gnina_command(exe, receptor_pdb, lig, out, box, seed, exhaustiveness, cpus, num_modes, cnn_scoring)
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env={**os.environ, "OMP_NUM_THREADS": str(cpus)})
     except subprocess.TimeoutExpired as e:

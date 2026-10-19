@@ -282,7 +282,7 @@ class Prepared:
 
 
 def prepare(filtered: Filtered, workdir: Path, log, seed: int = 42, cofactors: list[HetGroup] | None = None,
-            cofactors_in_pdbqt: bool = False) -> Prepared:
+            cofactors_in_pdbqt: bool = False, meeko: bool = True) -> Prepared:
     """PDBFixer + OpenMM hydrogens + Meeko. `log(step, tool, version, detail)` records each step.
 
     OpenMM's Modeller.addHydrogens (no force field) starts hydrogens at random positions and relaxes them with a crude model, and
@@ -320,7 +320,7 @@ def prepare(filtered: Filtered, workdir: Path, log, seed: int = 42, cofactors: l
     forced = sum(1 for v in variants if v)
     prepared = workdir / "receptor_h.pdb"
     pdbqt = workdir / "receptor.pdbqt"
-    for attempt in range(5):
+    for attempt in range(5 if meeko else 1):
         modeller = app.Modeller(fixer.topology, fixer.positions)
         bad_oxt = _misplaced_oxt(modeller.topology, modeller.positions)
         if bad_oxt:  # see _misplaced_oxt
@@ -333,13 +333,19 @@ def prepare(filtered: Filtered, workdir: Path, log, seed: int = 42, cofactors: l
             + (f"; attempt {attempt + 1} (Meeko could not template a residue after the previous hydrogen placement)" if attempt else ""))
         with open(prepared, "w") as fh:
             app.PDBFile.writeFile(modeller.topology, modeller.positions, fh, keepIds=True)
+        if not meeko:
+            break
         try:
             notes = run_meeko_receptor(prepared, pdbqt)
             break
         except ReceptorError:
             if attempt == 4:
                 raise
-    log("pdbqt", "Meeko mk_prepare_receptor", tools.get("meeko"), "receptor converted to AutoDock atom types and charges" + (f" ({notes})" if notes else ""))
+    if meeko:
+        log("pdbqt", "Meeko mk_prepare_receptor", tools.get("meeko"), "receptor converted to AutoDock atom types and charges" + (f" ({notes})" if notes else ""))
+    else:
+        notes = ""
+        log("pdbqt", "Kimya", None, "no PDBQT receptor written: GNINA reads the PDB file (hydrogens included) directly")
 
     prep = Prepared(prepared, pdbqt, notes)
     cofactors = list(cofactors or [])
