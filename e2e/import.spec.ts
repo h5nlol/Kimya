@@ -3,7 +3,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test';
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
-    try { localStorage.setItem('kimya.tutorial', 'skipped'); } catch { /* blocked */ }
+    try { localStorage.setItem('kimya.intro.v1', '1'); } catch { /* blocked */ }
     indexedDB.deleteDatabase('kimya-net');
   });
   await page.goto('/');

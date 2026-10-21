@@ -19,7 +19,7 @@ test('adme v2: ibuprofen', async ({ page }, testInfo) => {
   fs.mkdirSync(dir, { recursive: true });
   const shot = (step: string) => page.screenshot({ path: path.join(dir, `${testInfo.project.name}-${step}.png`) });
   await page.addInitScript(() => {
-    try { localStorage.setItem('kimya.tutorial', 'skipped'); } catch { /* storage blocked */ }
+    try { localStorage.setItem('kimya.intro.v1', '1'); } catch { /* storage blocked */ }
   });
   await page.goto('/');
   await page.waitForTimeout(2500); // RDKit

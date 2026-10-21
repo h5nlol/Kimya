@@ -31,7 +31,7 @@ import { SettingsDialog } from './ui/SettingsDialog';
 import { insertDocs, insertFromText, pasteAction } from './ui/structure';
 import { ATOM_BAR } from './ui/tools';
 import { useFiles } from './ui/useFiles';
-import { Tutorial, tutorialChoice } from './tutorial/Tutorial';
+import { Intro, introUnseen } from './intro/Intro';
 
 function loadTheme(): Theme {
   try {
@@ -50,7 +50,8 @@ export default function App() {
   const [propsOpen, setPropsOpen] = useState(true);
   const [drawer, setDrawer] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
-  const [tutorial, setTutorial] = useState(() => (tutorialChoice() ? 0 : 1)); // run id; 0 = closed; replay bumps it
+  const [intro, setIntro] = useState(introUnseen); // opens on the first visit; Help > Introduction & tutorial reopens it
+  const systemDark = useMedia('(prefers-color-scheme: dark)');
   const [table, setTable] = useState(false);
   const [tplWin, setTplWin] = useState(false);
   const [radicals, setRadicals] = useState(false);
@@ -99,7 +100,7 @@ export default function App() {
     state, dispatch, theme, setTheme, propsOpen, atomColors: settings.atomColors, setAtomColors: (atomColors) => updateSettings({ atomColors }),
     toggleProps: () => setPropsOpen((o) => !o),
     openShortcuts: () => setShortcuts(true),
-    openTutorial: () => setTutorial((n) => n + 1),
+    openIntro: () => setIntro(true),
     openTemplates: () => setTplWin(true),
     openRadicals: () => setRadicals(true),
     analysis,
@@ -141,7 +142,7 @@ export default function App() {
       {importOpen && <ImportDialog onInsert={(docs) => insertDocs(() => live.current, dispatch, docs)} onClose={() => setImportOpen(false)} phone={phone} />}
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} phone={phone} />}
       {files.dialogs}
-      {tutorial > 0 && <Tutorial key={tutorial} doc={state.doc} hist={state.past.length} analysis={analysis} pane3d={pane3d} propsOpen={propsOpen} phone={phone} onExit={() => setTutorial(0)} />}
+      {intro && <Intro phone={phone} dark={theme === 'dark' || (theme === 'system' && systemDark)} onClose={() => setIntro(false)} />}
       {ctx && <ContextMenu target={ctx} doc={state.doc} dispatch={dispatch} onClose={closeCtx} phone={phone} selection={state.selection.atoms} />}
     </>
   );

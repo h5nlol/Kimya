@@ -8,7 +8,7 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAY
 const isPhone = (ti: TestInfo) => ti.project.name.startsWith('phone');
 
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => { try { localStorage.setItem('kimya.tutorial', 'skipped'); } catch { /* blocked */ } });
+  await page.addInitScript(() => { try { localStorage.setItem('kimya.intro.v1', '1'); } catch { /* blocked */ } });
   await page.goto('/');
   await expect(page.locator('svg[data-canvas]')).toBeVisible();
 });

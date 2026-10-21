@@ -10,7 +10,7 @@ Kimya is a free, browser-based chemical structure editor and analysis workspace 
 - **ADME & Drug-Likeness**: Local evaluation of Lipinski, Ghose, Veber, and Egan rules, PAINS (480 SMARTS) and Brenk (102 SMARTS) structural alerts with canvas highlighting, and an interactive BOILED-Egg plot (GI absorption and BBB permeation).
 - **Target Prediction**: SwissTargetPrediction-style, from public data only: finds similar compounds in ChEMBL (PubChem as a fallback), reads their measured activities, and ranks protein targets with UniProt and ChEMBL links, target class and a similarity-evidence bar. Species filter, class breakdown, CSV export. Validated on approved drugs (see the panel footer).
 - **Protein Viewer**: RCSB PDB search and interactive 3D protein visualization with cartoon, molecular surface, co-crystal ligand, and 5 Å binding-site residue views.
-- **Import, Export & Local Storage**: Open and export MOL (V2000), SDF, SMILES, SVG, and PNG; automatic local saving in IndexedDB; interactive onboarding tutorial in English and Arabic.
+- **Import, Export & Local Storage**: Open and export MOL (V2000), SDF, SMILES, SVG, and PNG; automatic local saving in IndexedDB; a first-visit introduction and illustrated tutorial window in English and Arabic.
 
 ## Development
 

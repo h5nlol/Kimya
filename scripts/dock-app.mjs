@@ -10,7 +10,7 @@ const phone = process.argv.includes('--phone');
 
 const browser = await chromium.launch();
 const ctx = await browser.newContext(phone ? { viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 900 } });
-await ctx.addInitScript(() => { try { localStorage.setItem('kimya.tutorial', 'skipped'); } catch { /* ignore */ } });
+await ctx.addInitScript(() => { try { localStorage.setItem('kimya.intro.v1', '1'); } catch { /* ignore */ } });
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));

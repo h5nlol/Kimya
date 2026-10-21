@@ -6,6 +6,8 @@ export default defineConfig({
   reporter: 'list',
   use: {
     baseURL: 'http://localhost:5179',
+    // the first-visit intro window is off by default (it would cover the app); e2e/intro.spec.ts opts back in
+    storageState: { cookies: [], origins: [{ origin: 'http://localhost:5179', localStorage: [{ name: 'kimya.intro.v1', value: '1' }] }] },
   },
   webServer: {
     command: 'npx vite --port 5179 --strictPort',

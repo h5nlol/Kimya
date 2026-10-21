@@ -21,8 +21,6 @@ function watchHosts(page: Page) {
 async function openProtein(page: Page) {
   await page.goto('/');
   await page.waitForTimeout(2000);
-  const skip = page.getByRole('button', { name: 'Skip' });
-  if (await skip.isVisible()) await skip.click();
   await page.getByRole('button', { name: '3D Optimization' }).first().click();
   await page.getByRole('tab', { name: 'Protein' }).click();
 }

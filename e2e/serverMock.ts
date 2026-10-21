@@ -19,7 +19,7 @@ export type Mock = {
 export async function useServer(page: Page, serverUrl: string): Promise<void> {
   await page.addInitScript((url) => {
     try {
-      localStorage.setItem('kimya.tutorial', 'skipped');
+      localStorage.setItem('kimya.intro.v1', '1');
       localStorage.setItem('kimya.settings', JSON.stringify({ serverUrl: url }));
       indexedDB.deleteDatabase('kimya-net');
     } catch { /* storage blocked */ }

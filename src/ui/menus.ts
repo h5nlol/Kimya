@@ -29,7 +29,7 @@ export type MenuCtx = {
   propsOpen: boolean;
   toggleProps: () => void;
   openShortcuts: () => void;
-  openTutorial: () => void;
+  openIntro: () => void;
   openTemplates: () => void;
   openRadicals: () => void;
   analysis: Analysis | null;
@@ -128,7 +128,7 @@ export function buildMenus(c: MenuCtx): Menu[] {
       { label: 'Properties panel', checked: c.propsOpen, onSelect: c.toggleProps },
     ] },
     { label: 'Help', items: [
-      { label: 'Tutorial', onSelect: c.openTutorial },
+      { label: 'Introduction & tutorial', onSelect: c.openIntro },
       { label: 'Keyboard shortcuts', onSelect: c.openShortcuts },
     ] },
   ];

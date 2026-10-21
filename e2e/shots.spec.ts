@@ -179,7 +179,7 @@ test('adme', async ({ page }, testInfo) => {
   const phone = testInfo.project.name.startsWith('phone');
   await page.addInitScript(() => {
     try {
-      localStorage.setItem('kimya.tutorial', 'skipped');
+      localStorage.setItem('kimya.intro.v1', '1');
     } catch {
       // Storage blocked: the tutorial may show, screenshots still run.
     }
@@ -208,7 +208,7 @@ test('adme', async ({ page }, testInfo) => {
 test('colors', async ({ page }, testInfo) => {
   await page.addInitScript((settings) => {
     try {
-      localStorage.setItem('kimya.tutorial', 'skipped');
+      localStorage.setItem('kimya.intro.v1', '1');
       localStorage.setItem('kimya.settings', settings);
     } catch {
       // Storage blocked: default colours are used.
@@ -235,7 +235,7 @@ test('colors', async ({ page }, testInfo) => {
 // Q1: canvas objects: text caption + resize + pasted picture beside aspirin; asserts the objects really exist before the shot
 test('canvas-objects', async ({ page }, testInfo) => {
   await page.addInitScript(() => {
-    try { localStorage.setItem('kimya.tutorial', 'skipped'); } catch { /* storage blocked: the tutorial may show */ }
+    try { localStorage.setItem('kimya.intro.v1', '1'); } catch { /* storage blocked: the tutorial may show */ }
   });
   const phone = testInfo.project.name.startsWith('phone');
   await page.goto('/');
@@ -282,7 +282,7 @@ test('canvas-objects', async ({ page }, testInfo) => {
 // Mouse moves work on the phone project too (CDP mouse events), so hover is captured there as well.
 test('q4-drawing', async ({ page }, testInfo) => {
   await page.addInitScript(() => {
-    try { localStorage.setItem('kimya.tutorial', 'skipped'); } catch { /* storage blocked: the tutorial may show */ }
+    try { localStorage.setItem('kimya.intro.v1', '1'); } catch { /* storage blocked: the tutorial may show */ }
   });
   await page.goto('/');
   await page.waitForTimeout(2500); // RDKit, for the implicit-H labels

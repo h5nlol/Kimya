@@ -4,7 +4,7 @@ import ar from './ar.json';
 
 const PH = /\{(\w+)\}/g;
 
-describe('tutorial strings', () => {
+describe("intro strings", () => {
   it('en and ar have identical keys', () => {
     expect(Object.keys(ar).sort()).toEqual(Object.keys(en).sort());
   });

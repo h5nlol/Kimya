@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => { try { localStorage.setItem('kimya.tutorial', 'skipped'); } catch { /* blocked */ } });
+  await page.addInitScript(() => { try { localStorage.setItem('kimya.intro.v1', '1'); } catch { /* blocked */ } });
   await page.goto('/');
   await expect(page.locator('svg[data-canvas]')).toBeVisible();
 });

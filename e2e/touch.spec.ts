@@ -7,7 +7,7 @@ const CANVAS = 'svg[data-canvas]';
 
 test.beforeEach(async ({ page }, ti) => {
   test.skip(!isPhone(ti), 'touch gestures run on the phone projects');
-  await page.addInitScript(() => { try { localStorage.setItem('kimya.tutorial', 'skipped'); } catch { /* blocked */ } });
+  await page.addInitScript(() => { try { localStorage.setItem('kimya.intro.v1', '1'); } catch { /* blocked */ } });
   await page.goto('/');
   await expect(page.locator(CANVAS)).toBeVisible();
   // benzene from the ring tool (pure geometry: no RDKit, and clipboard events are not constructible on WebKit)

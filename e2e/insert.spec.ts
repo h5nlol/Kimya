@@ -6,7 +6,7 @@ const CAFFEINE = 'Cn1cnc2c1c(=O)n(C)c(=O)n2C';
 
 async function fresh(page: Page) {
   await page.addInitScript(() => {
-    try { localStorage.setItem('kimya.tutorial', 'skipped'); } catch { /* ignore */ }
+    try { localStorage.setItem('kimya.intro.v1', '1'); } catch { /* ignore */ }
     indexedDB.deleteDatabase('kimya');
   });
   await page.goto('/');
