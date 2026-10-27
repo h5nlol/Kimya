@@ -158,6 +158,53 @@ export function resolveTarget(doc: Doc, selection: SelectionIds): AnalysisTarget
   return f ? { status: 'ready', doc: fragmentDoc(doc, f), atomIds: f.ids, count } : { status: 'locked', count };
 }
 
+/** A substance as weighed: one counted structure plus the counter-ion / solvent fragments drawn nearest to it (diclofenac + Na+ = one). */
+export interface Substance { ids: number[]; counted: Fragment }
+
+export function groupSubstances(doc: Doc, frags: Fragment[] = classifyFragments(doc)): Substance[] {
+  const subs: Substance[] = frags.filter((f) => !f.ignored).map((f) => ({ ids: f.ids.slice(), counted: f }));
+  if (!subs.length) return subs;
+  const byId = new Map(doc.atoms.map((a) => [a.id, a]));
+  const pts = (ids: number[]) => ids.map((i) => byId.get(i)!);
+  for (const ion of frags.filter((f) => f.ignored)) {
+    let best = subs[0], bestD = Infinity;
+    if (subs.length > 1) {
+      const p = pts(ion.ids);
+      for (const s of subs) for (const a of pts(s.counted.ids)) for (const b of p) {
+        const d = (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+        if (d < bestD) { bestD = d; best = s; }
+      }
+    }
+    best.ids.push(...ion.ids);
+  }
+  return subs;
+}
+
+/** What the Properties tab shows: nothing drawn, one substance, a locked state (2+ substances, no selection), or a mixture (selection spans 2+). */
+export type PropertiesScope =
+  | { status: 'empty' }
+  | { status: 'single'; doc: Doc; /** substances on the canvas */ count: number }
+  | { status: 'locked'; count: number }
+  | { status: 'mixture'; doc: Doc; n: number };
+
+export function propertiesScope(doc: Doc, selection: SelectionIds): PropertiesScope {
+  const subs = groupSubstances(doc);
+  if (!subs.length) return { status: 'empty' };
+  const sub = (s: Substance) => (s.ids.length === doc.atoms.length ? doc : subDoc(doc, s.ids));
+  if (subs.length === 1) return { status: 'single', doc: sub(subs[0]), count: 1 };
+  const owner = new Map<number, Substance>();
+  for (const s of subs) for (const id of s.ids) owner.set(id, s);
+  const touched = new Set<Substance>();
+  const touch = (id: number) => { const s = owner.get(id); if (s) touched.add(s); };
+  selection.atoms.forEach(touch);
+  const bonds = new Set(selection.bonds);
+  for (const b of doc.bonds) if (bonds.has(b.id)) { touch(b.a); touch(b.b); }
+  if (touched.size === 0) return { status: 'locked', count: subs.length };
+  const list = [...touched];
+  if (list.length === 1) return { status: 'single', doc: sub(list[0]), count: subs.length };
+  return { status: 'mixture', doc: subDoc(doc, list.flatMap((s) => s.ids)), n: list.length };
+}
+
 /** Non-UI fallback (benchmarks, scripts): the structure to analyse when nobody selected one: the counted fragment with the most heavy atoms (first on a tie). */
 export function largestFragment(doc: Doc): { doc: Doc; count: number } {
   const frags = classifyFragments(doc);

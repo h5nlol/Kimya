@@ -1,6 +1,6 @@
 import { AtomSection } from './AtomSection';
 import { TextSection } from './TextSection';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, KeyboardEvent, ReactNode } from 'react';
 import { Check, Copy, X } from 'lucide-react';
 import type { Action, Analysis, AppState, Doc, MolProps } from '../types';
@@ -8,7 +8,10 @@ import { AdmePanel } from './AdmePanel';
 import { TargetsPanel } from './TargetsPanel';
 import { SmellPanel } from './SmellPanel';
 import { insertFromText } from './structure';
-import { TargetGate } from './AnalysisTarget';
+import { TargetGate, useAnalysisTarget } from './AnalysisTarget';
+import { analyze } from '../chem/analyze';
+import { rdkitSync } from '../chem/rdkit';
+import { propertiesScope } from '../chem/target';
 
 export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
@@ -75,7 +78,7 @@ function Ident({ label, value }: { label: string; value: string }) {
   );
 }
 
-function PropsList({ p }: { p: MolProps }) {
+function PropsList({ p, mixture }: { p: MolProps; mixture?: boolean }) {
   const rules = [
     { k: 'MW', v: p.mw.toFixed(2), max: 500, bad: p.mw > 500 },
     { k: 'cLogP', v: p.clogp.toFixed(2), max: 5, bad: p.clogp > 5 },
@@ -96,6 +99,7 @@ function PropsList({ p }: { p: MolProps }) {
           {p.composition.map((c) => <Row key={c.el} k={c.el}>{c.pct.toFixed(2)}%</Row>)}
         </dl>
       </Section>
+      {mixture ? <p className="props-note">Drug-likeness is shown per molecule — select one.</p> : <>
       <Section title="Drug-likeness">
         <dl className="prop-list">
           <Row k="cLogP">{p.clogp.toFixed(2)}</Row>
@@ -116,6 +120,7 @@ function PropsList({ p }: { p: MolProps }) {
           ))}
         </p>
       </Section>
+      </>}
       <Section title="Identifiers">
         <Ident label="SMILES" value={p.smiles} />
         <Ident label="InChI" value={p.inchi} />
@@ -125,7 +130,7 @@ function PropsList({ p }: { p: MolProps }) {
   );
 }
 
-export function PropertiesBody({ doc, analysis }: { doc: Doc; analysis: Analysis | null }) {
+export function PropertiesBody({ doc, analysis, mixture }: { doc: Doc; analysis: Analysis | null; mixture?: boolean }) {
   let content: ReactNode;
   if (!doc.atoms.length) {
     content = <p className="props-note">Draw a structure to see its properties.</p>;
@@ -143,9 +148,41 @@ export function PropertiesBody({ doc, analysis }: { doc: Doc; analysis: Analysis
   } else if (!analysis.props) {
     content = <p className="props-note">Properties are not available for this structure.</p>;
   } else {
-    content = <PropsList p={analysis.props} />;
+    content = <PropsList p={analysis.props} mixture={mixture} />;
   }
   return <div className="props-body">{content}</div>;
+}
+
+/** Properties tab body under the single-molecule lock (SPEC V1.1-A): one substance (counted structure + its counter-ions) at a time, or a mixture of the selected ones. */
+function PropertiesScoped({ state, analysis }: { state: AppState; analysis: Analysis | null }) {
+  const { doc, selection } = state;
+  const info = useAnalysisTarget();
+  const scope = useMemo(() => propertiesScope(doc, selection), [doc, selection]);
+  const sub = scope.status === 'single' || scope.status === 'mixture' ? scope.doc : null;
+  const loaded = analysis !== null;
+  const own = useMemo(() => {
+    if (!sub || sub === doc) return analysis;
+    const R = rdkitSync();
+    try { return R ? analyze(R, sub) : null; } catch { return null; }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sub, doc, loaded]);
+  if (scope.status === 'locked') {
+    return (
+      <div className="target-lock" role="status">
+        <p className="target-lock-msg">Select a molecule to see its properties.</p>
+        <p className="props-note">{scope.count} molecules are drawn. Click or tap any atom or bond of one of them, or drag a box around it.</p>
+        {info && info.tool !== 'select' && <button type="button" className="btn" onClick={info.selectTool}>Use the Select tool</button>}
+      </div>
+    );
+  }
+  const formula = scope.status === 'single' && scope.count > 1 ? own?.props?.formula : null;
+  return (
+    <>
+      {formula && <div className="target-chip" role="status" aria-label="Analysis target"><span>Analysing: <Formula text={formula} /></span></div>}
+      {scope.status === 'mixture' && <div className="target-chip" role="status" aria-label="Analysis target"><span>Mixture ({plural(scope.n, 'molecule')})</span></div>}
+      <PropertiesBody doc={sub ?? doc} analysis={own} mixture={scope.status === 'mixture'} />
+    </>
+  );
 }
 
 type TabId = 'props' | 'adme' | 'targets' | 'smell';
@@ -186,7 +223,7 @@ export function PanelTabs({ state, analysis, dispatch, trailing }: { state: AppS
           <AtomSection state={state} dispatch={dispatch} />
           <TextSection state={state} dispatch={dispatch} />
         </div>
-        <PropertiesBody doc={doc} analysis={analysis} />
+        <PropertiesScoped state={state} analysis={analysis} />
       </div>
       <div id="ppanel-adme" role="tabpanel" aria-labelledby="ptab-adme" className="ppanel" hidden={tab !== 'adme'}>
         <TargetGate doc={doc}>{(d) => <AdmePanel doc={d} dispatch={dispatch} />}</TargetGate>

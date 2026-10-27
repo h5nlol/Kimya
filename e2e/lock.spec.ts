@@ -115,3 +115,44 @@ test('a counter-ion is greyed, not counted: aspirin sodium is one structure', as
   await page.getByRole('button', { name: /^Analyze/ }).first().click();
   await expect(page.locator('.adme-results')).toContainText('C9H7O4', { timeout: 15000 });
 });
+
+test('Properties: two molecules locked, tap one -> its formula, rubber-band both -> Mixture without Lipinski', async ({ page }, ti) => {
+  const phone = phoneOf(ti);
+  await ring(page, ti, 'Benzene', phone ? 0.25 : 0.3);
+  await ring(page, ti, 'Cyclohexane', phone ? 0.75 : 0.7);
+  await page.getByRole('button', { name: 'Select/Move', exact: true }).first().click();
+  const c = (await page.locator(CANVAS).boundingBox())!;
+  await tapAt(page, ti, c.x + c.width * 0.5, c.y + c.height * 0.45);
+  if (phone) await page.locator('.sheet-head').click();
+  const props = page.locator('#ppanel-props');
+  await expect(props.getByText('Select a molecule to see its properties.')).toBeVisible({ timeout: 15000 });
+  await expect(props.getByText('Lipinski Rule of 5')).toBeHidden();
+  if (phone) {
+    const box = (await props.locator('.target-lock').boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(376);
+  }
+  const r = await bondOf(page, 'right');
+  await tapAt(page, ti, r.x, r.y);
+  await expect(props.locator('.target-chip')).toHaveText('Analysing: C6H12', { timeout: 15000 });
+  await expect(props.locator('.formula-big')).toHaveText('C6H12');
+  await expect(props.getByText('Lipinski Rule of 5')).toBeVisible();
+  if (phone) {
+    const chip = (await props.locator('.target-chip').boundingBox())!;
+    expect(chip.x + chip.width).toBeLessThanOrEqual(376);
+  }
+
+  // select both: rubber-band on desktop, Select All on the phone (Playwright cannot drag by touch)
+  if (phone) { await page.locator(CANVAS).focus(); await page.keyboard.press('Control+a'); }
+  else {
+    await page.mouse.move(c.x + 8, c.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(c.x + c.width - 8, c.y + 330, { steps: 8 });
+    await page.mouse.up();
+  }
+  await expect(props.locator('.target-chip')).toHaveText('Mixture (2 molecules)');
+  await expect(props.locator('.formula-big')).toHaveText(/^(C6H12·C6H6|C6H6·C6H12)$/);
+  await expect(props.getByText('Drug-likeness is shown per molecule — select one.')).toBeVisible();
+  await expect(props.getByText('Lipinski Rule of 5')).toBeHidden();
+  await expect(props.getByText('Identifiers')).toBeVisible();
+  await page.screenshot({ path: `shots/v11a/${ti.project.name}-mixture.png` });
+});

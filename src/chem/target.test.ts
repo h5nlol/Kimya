@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyFragments, COUNTER_IONS, largestFragment, resolveTarget } from './target';
+import { classifyFragments, COUNTER_IONS, groupSubstances, largestFragment, propertiesScope, resolveTarget } from './target';
 import { smilesToDoc } from './rdkit';
 
 const ASPIRIN = 'CC(=O)Oc1ccccc1C(=O)O';
@@ -84,5 +84,35 @@ describe('single-molecule lock: target', () => {
 
   it('empty doc: ready with count 0', () => {
     expect(resolveTarget({ atoms: [], bonds: [], nextId: 1 }, { atoms: [], bonds: [] })).toMatchObject({ status: 'ready', count: 0 });
+  });
+});
+
+describe('Properties scope: substances', () => {
+  const none = { atoms: [], bonds: [] };
+  it('ibuprofen + Na+ is one substance whose doc includes Na', async () => {
+    const { doc } = await smilesToDoc('CC(C)Cc1ccc(cc1)C(C)C(=O)[O-].[Na+]');
+    expect(groupSubstances(doc)).toHaveLength(1);
+    const s = propertiesScope(doc, none);
+    expect(s.status).toBe('single');
+    if (s.status === 'single') expect(s.doc.atoms.some((a) => a.el === 'Na')).toBe(true);
+  });
+
+  it('aspirin + caffeine: 2 substances; locked, single on selection, mixture on both', async () => {
+    const { doc } = await smilesToDoc(`${ASPIRIN}.${CAFFEINE}`);
+    expect(groupSubstances(doc)).toHaveLength(2);
+    const [a, b] = classifyFragments(doc);
+    expect(propertiesScope(doc, none)).toEqual({ status: 'locked', count: 2 });
+    const one = propertiesScope(doc, { atoms: [a.ids[0]], bonds: [] });
+    expect(one.status === 'single' && one.doc.atoms.length).toBe(a.ids.length);
+    const both = propertiesScope(doc, { atoms: [a.ids[0], b.ids[0]], bonds: [] });
+    expect(both.status === 'mixture' && both.n).toBe(2);
+  });
+
+  it('each counter-ion goes with the nearest molecule', async () => {
+    const { doc } = await smilesToDoc(`${ASPIRIN}.${CAFFEINE}.[Na+]`);
+    const na = doc.atoms.find((x) => x.el === 'Na')!;
+    const subs = groupSubstances(doc);
+    expect(subs.filter((s) => s.ids.includes(na.id))).toHaveLength(1);
+    expect(propertiesScope(doc, { atoms: [na.id], bonds: [] }).status).toBe('single');
   });
 });
