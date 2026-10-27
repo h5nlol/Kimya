@@ -32,6 +32,7 @@ import { insertDocs, insertFromText, pasteAction } from './ui/structure';
 import { ATOM_BAR } from './ui/tools';
 import { useFiles } from './ui/useFiles';
 import { Intro, introUnseen } from './intro/Intro';
+import { AnalysisTargetProvider, useTargetValue } from './ui/AnalysisTarget';
 
 function loadTheme(): Theme {
   try {
@@ -44,6 +45,8 @@ function loadTheme(): Theme {
 export default function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
   const analysis = useAnalysis(state.doc);
+  const selectTool = useCallback(() => dispatch({ type: 'setTool', tool: 'select' }), []);
+  const targetInfo = useTargetValue(state, analysis, selectTool);
   const phone = useMedia('(max-width: 767px)');
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const { settings, update: updateSettings } = useSettings();
@@ -155,6 +158,7 @@ export default function App() {
 
   if (phone) {
     return (
+      <AnalysisTargetProvider value={targetInfo}>
       <div className="app phone">
         <header className="topbar">
           <button type="button" className="btn-icon" aria-label="Open menu" onClick={() => setDrawer(true)}><MenuIcon size={20} aria-hidden /></button>
@@ -173,10 +177,12 @@ export default function App() {
         {pane}
         {overlays}
       </div>
+      </AnalysisTargetProvider>
     );
   }
 
   return (
+    <AnalysisTargetProvider value={targetInfo}>
     <div className="app">
       <MenuBar menus={menus} propsOpen={propsOpen} toggleProps={() => setPropsOpen((o) => !o)} />
       <div className="app-body">
@@ -189,5 +195,6 @@ export default function App() {
       <StatusBar state={state} analysis={analysis} view3d={pane3d} note={files.note} />
       {overlays}
     </div>
+    </AnalysisTargetProvider>
   );
 }

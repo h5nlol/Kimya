@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { Dispatch, ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Info as InfoIcon } from 'lucide-react';
 import type { Action, Adme, AdmeRule, AlertHit, Doc, RuleCheck } from '../types';
-import { analyzeAdme, largestFragment } from '../chem/adme';
+import { analyzeAdme } from '../chem/adme';
 import { INFO } from '../chem/adme/sources';
 import { logpExpect, logsExpect } from '../chem/adme/accuracy';
 import type { Expect } from '../chem/adme/accuracy';
@@ -262,7 +262,6 @@ export function AdmePanel({ doc, dispatch }: { doc: Doc; dispatch: Dispatch<Acti
   const empty = doc.atoms.length === 0;
   const stale = !!res && res.doc !== doc;
   const srvStale = !!srv && srv.doc !== doc;
-  const frags = res ? largestFragment(res.doc).count : 1;
   const hs = health.state.status;
   const hasServer = !!health.url;
   return (
@@ -296,7 +295,6 @@ export function AdmePanel({ doc, dispatch }: { doc: Doc; dispatch: Dispatch<Acti
       {empty && !res && <p className="props-note">Draw a structure, then press Analyze.</p>}
       {srv && <AdmeServerResults res={srv.res} local={res?.adme ?? null} stale={srvStale} />}
       {res && !res.adme && <p className="props-error">This structure can't be analyzed. Check it for valence errors.</p>}
-      {res?.adme && frags > 1 && <p className="props-note">Analyzing the largest structure (1 of {frags})</p>}
       {res?.adme && hasServer && srv && <h3 className="adme-h">Quick estimate (in browser)</h3>}
       {res?.adme && <Results key={res.adme.smiles} adme={res.adme} stale={stale} dispatch={dispatch} doc={doc} />}
       <p className="adme-caption">Computed in your browser with RDKit from published formulas. Rule-of-thumb filters, not verdicts.</p>

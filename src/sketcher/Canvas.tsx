@@ -1,5 +1,5 @@
 // SVG sketcher: rendering + pointer interaction (mouse, pen, touch share one path).
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, MouseEvent as RME, PointerEvent as RPE } from 'react';
 import { BOND_LEN, PX_PER_UNIT } from '../types';
 import type { Action, Analysis, AppState, BondStereo, ContextTarget, Doc, Hover, Selection, Template, Tool, View } from '../types';
@@ -10,6 +10,7 @@ import { DocView } from './DocView';
 import { labelBox, labelFontSize, layoutLabels } from './labels';
 import { simplify, strokePath, strokesHit } from './pen';
 import { useSettings } from '../settings';
+import { useAnalysisTarget } from '../ui/AnalysisTarget';
 
 export type CanvasProps = {
   /** RDKit facts for labels/errors/CIP; null while RDKit loads */
@@ -98,7 +99,10 @@ function newPart(base: Doc, res: Doc): Doc {
   return { atoms: res.atoms.filter((a) => a.id >= base.nextId || need.has(a.id)), bonds, nextId: res.nextId }; // no objects: the real doc draws them once
 }
 
+const NONE: never[] = [];
+
 export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps) {
+  const tinfo = useAnalysisTarget();
   const svg = useRef<SVGSVGElement>(null);
   const settings = useSettings().settings;
   const atomColors = settings.atomColors;
@@ -622,6 +626,24 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
   const doc = live?.doc ?? state.doc;
   const zoom = view.zoom;
   const scale = PX_PER_UNIT * zoom;
+  // single-molecule lock: counter-ions / solvents are drawn greyed in a layer of their own
+  const ignored = tinfo?.ignored ?? NONE;
+  const split = useMemo(() => {
+    if (!ignored.length || !tinfo || tinfo.target.count < 1) return null;
+    const ids = new Set(ignored.flatMap((f) => f.ids));
+    const rest: Doc = { ...doc, atoms: doc.atoms.filter((a) => !ids.has(a.id)), bonds: doc.bonds.filter((b) => !ids.has(b.a) && !ids.has(b.b)) };
+    return { rest, dim: M.subDoc(doc, [...ids]) };
+  }, [doc, ignored, tinfo]);
+  const boxOf = (ids: number[]) => {
+    const s = new Set(ids);
+    const at = doc.atoms.filter((a) => s.has(a.id));
+    if (!at.length) return null;
+    const pad = BOND_LEN * scale * 0.7;
+    const x0 = Math.min(...at.map((a) => a.x)) * scale - pad, x1 = Math.max(...at.map((a) => a.x)) * scale + pad;
+    const y0 = Math.min(...at.map((a) => a.y)) * scale - pad, y1 = Math.max(...at.map((a) => a.y)) * scale + pad;
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  };
+  const halo = tinfo && tinfo.target.status === 'ready' && tinfo.target.count >= 2 ? boxOf(tinfo.target.atomIds) : null;
   const lw = Math.max(1.5, 0.04 * BOND_LEN * scale);
   const gridStep = scale * BOND_LEN;
   const stroke = { stroke: 'var(--bond)', strokeWidth: lw, strokeLinecap: 'round' as const };
@@ -669,7 +691,17 @@ export function Canvas({ state, dispatch, onContextMenu, analysis }: CanvasProps
           </>
         )}
         <g transform={`translate(${view.x} ${view.y})`}>
-          <DocView doc={doc} scale={scale} marks={marks} analysis={analysis} showStereo={state.showStereo} scheme={atomColors} />
+          <DocView doc={split ? split.rest : doc} scale={scale} marks={marks} analysis={analysis} showStereo={state.showStereo} scheme={atomColors} />
+          {split && (
+            <g data-ion-layer style={{ opacity: 0.4 }}>
+              <DocView doc={split.dim} scale={scale} marks={marks} analysis={analysis} showStereo={state.showStereo} scheme={atomColors} />
+            </g>
+          )}
+          {split && ignored.slice(0, 4).map((f, i) => {
+            const b = boxOf(f.ids);
+            return b && <text key={i} className="canvas-ion-hint" {...LTR} x={b.x + b.w / 2} y={b.y + b.h + 12} textAnchor="middle">counter-ion, not analysed</text>;
+          })}
+          {halo && <rect data-target-halo className="canvas-halo" x={halo.x} y={halo.y} width={halo.w} height={halo.h} rx={6} />}
           {shadow && <g style={{ opacity: 0.4, pointerEvents: 'none' }}><DocView doc={shadow} scale={scale} scheme={atomColors} /></g>}
         </g>
         {live?.stroke && (

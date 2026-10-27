@@ -8,6 +8,7 @@ import type { BoxSpec, HBondSeg, PoseAtom, SiteLigand } from './molstar';
 import type { DockResult } from '../dock/types';
 import type { FocusReq } from './ProteinViewer';
 import { ProteinInfoCard } from './ProteinInfoCard';
+import { TargetGate } from '../ui/AnalysisTarget';
 import type { DrawMsg } from './ProteinInfoCard';
 
 // Thin wrappers only; the Mol* chunk is imported inside ProteinViewer, the docking engine inside DockPanel, each when first shown.
@@ -254,8 +255,9 @@ export function ProteinPanel({ phone, active, doc, onLoaded, onInsertSmiles, onS
             <p className="prot-state prot-err">Could not fetch the structure for docking: {dockText.error}</p>
           ) : (
             <Suspense fallback={<p className="prot-state muted"><Loader2 size={16} aria-hidden />Loading docking engine…</p>}>
+              <TargetGate doc={doc}>{(target) => (
               <DockPanel
-                doc={doc}
+                doc={target}
                 structure={dockReady ? { text: dockReady, format: 'cif' } : null}
                 {...(coComp ? { coCrystalLigand: coComp } : {})}
                 phone={phone}
@@ -265,6 +267,7 @@ export function ProteinPanel({ phone, active, doc, onLoaded, onInsertSmiles, onS
                 onShowEntry={setPose}
                 onBoxChange={setDockBox}
               />
+              )}</TargetGate>
             </Suspense>
           )}
         </section>

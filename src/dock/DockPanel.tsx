@@ -2,7 +2,7 @@
  * DockPanel: dock the drawn molecule into the loaded protein structure with AutoDock Vina 1.2.3 (Webina 1.0.5 WASM, in a Web Worker).
  *
  * Props
- *  - doc            Current 2D drawing; its largest fragment is docked (3D conformer is made in the OpenChemLib worker).
+ *  - doc            Current 2D drawing; the panel gate (ui/AnalysisTarget) passes the selected structure (3D conformer is made in the OpenChemLib worker).
  *  - structure      Loaded structure as PDB or mmCIF text (`format` is informational, the parser detects it), or null while loading.
  *  - coCrystalLigand  Component id (e.g. 'MK1') whose bounding box defines the docking box. Omitted: the largest co-crystal ligand
  *                   in the file is used; with none, the box starts at the protein centroid and is set by hand.
@@ -378,7 +378,7 @@ export function DockPanel({ doc, structure, coCrystalLigand, phone, onSelectPose
 
       <div className="dock-section">
         <div className="dock-ligand-line">
-          Ligand: {hasLigand ? 'the drawn molecule (largest fragment, as drawn: neutral, not protonated)' : 'draw a molecule first'}
+          Ligand: {hasLigand ? 'the analysed structure (as drawn: neutral, not protonated)' : 'draw a molecule first'}
         </div>
         {!running ? (
           <button type="button" className="dock-btn dock-btn-primary" onClick={start} disabled={!parsed || !hasLigand || (onServer && hs === 'down')}>

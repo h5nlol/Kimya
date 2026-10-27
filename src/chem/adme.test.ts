@@ -90,7 +90,7 @@ describe('analyzeAdme', () => {
 
   it('a salt is analysed as its organic part', async () => {
     const { doc, adme } = await run('[Na+].[O-]C(=O)c1ccccc1O');
-    expect(largestFragment(doc).count).toBe(2);
+    expect(largestFragment(doc).count).toBe(1); // the sodium ion is a counter-ion, not a structure (chem/target.ts)
     const acid = (await run('[O-]C(=O)c1ccccc1O')).adme;
     expect(adme.smiles).toBe(acid.smiles);
     expect(adme.smiles).not.toContain('Na');

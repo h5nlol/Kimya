@@ -4,7 +4,7 @@ import type { AdmeRule, Adme, AlertHit, Doc, RuleCheck } from '../types';
 import { rdkitSync } from './rdkit';
 import type { MainModule, Mol } from './rdkit';
 import { docToMolblock } from './molfile';
-import { subDoc } from './model';
+import { largestFragment } from './target';
 import { aliLogS, bioavailabilityScore, esolLogS, leadlike, potts, radarAxes, solubility } from './adme/formulas';
 import { matches, mlogp } from './adme/mlogp';
 import { tpsaWithSP } from './adme/tpsa';
@@ -126,29 +126,11 @@ function isAnion(R: MainModule, mol: Mol): boolean {
 const cache = new Map<string, Adme>();
 const CACHE_MAX = 50;
 
-/** Connected components (atom ids) that contain at least one heavy atom, in drawing order. Atoms bonded to nothing are their own component. */
-function fragments(doc: Doc): number[][] {
-  const parent = new Map<number, number>(doc.atoms.map((a) => [a.id, a.id]));
-  const find = (i: number): number => { while (parent.get(i) !== i) { parent.set(i, parent.get(parent.get(i)!)!); i = parent.get(i)!; } return i; };
-  for (const b of doc.bonds) if (parent.has(b.a) && parent.has(b.b)) parent.set(find(b.a), find(b.b));
-  const groups = new Map<number, number[]>();
-  for (const a of doc.atoms) { const r = find(a.id); groups.set(r, [...(groups.get(r) ?? []), a.id]); }
-  const heavy = new Set(doc.atoms.filter((a) => a.el !== 'H').map((a) => a.id));
-  return [...groups.values()].filter((ids) => ids.some((i) => heavy.has(i)));
-}
-
-/** The structure ADME analyses: the fragment with the most heavy atoms (first one on a tie), and how many fragments there are. */
-export function largestFragment(doc: Doc): { doc: Doc; count: number } {
-  const frags = fragments(doc);
-  if (frags.length < 2) return { doc, count: Math.max(frags.length, 1) };
-  const heavy = new Map(doc.atoms.map((a) => [a.id, a.el !== 'H']));
-  const size = (ids: number[]) => ids.filter((i) => heavy.get(i)).length;
-  const best = frags.reduce((m, f) => (size(f) > size(m) ? f : m));
-  return { doc: subDoc(doc, best), count: frags.length };
-}
+export { largestFragment };
 
 /** Analyze button: rules, PAINS/Brenk alerts, BOILED-Egg. Null if RDKit isn't loaded or the doc is empty/invalid.
- *  A mixture or salt is reduced to its largest fragment first; alert atom ids are still ids of the original doc. */
+ *  The UI passes the selected structure; for a doc with several counted structures (scripts, benchmarks) the largest is analysed.
+ *  Counter-ions and solvents (chem/target.ts) are dropped; alert atom ids are still ids of the original doc. */
 export function analyzeAdme(full: Doc): Adme | null {
   const R = rdkitSync();
   if (!R || !full.atoms.length) return null;

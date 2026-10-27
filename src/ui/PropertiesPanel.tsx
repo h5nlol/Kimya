@@ -7,6 +7,7 @@ import type { Action, Analysis, AppState, Doc, MolProps } from '../types';
 import { AdmePanel } from './AdmePanel';
 import { TargetsPanel } from './TargetsPanel';
 import { insertFromText } from './structure';
+import { TargetGate } from './AnalysisTarget';
 
 export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
@@ -186,10 +187,10 @@ export function PanelTabs({ state, analysis, dispatch, trailing }: { state: AppS
         <PropertiesBody doc={doc} analysis={analysis} />
       </div>
       <div id="ppanel-adme" role="tabpanel" aria-labelledby="ptab-adme" className="ppanel" hidden={tab !== 'adme'}>
-        <AdmePanel doc={doc} dispatch={dispatch} />
+        <TargetGate doc={doc}>{(d) => <AdmePanel doc={d} dispatch={dispatch} />}</TargetGate>
       </div>
       <div id="ppanel-targets" role="tabpanel" aria-labelledby="ptab-targets" className="ppanel" hidden={tab !== 'targets'}>
-        <TargetsPanel doc={doc} onInsertSmiles={(smiles) => insertFromText(() => state, dispatch, smiles)} />
+        <TargetGate doc={doc}>{(d) => <TargetsPanel doc={d} onInsertSmiles={(smiles) => insertFromText(() => state, dispatch, smiles)} />}</TargetGate>
       </div>
     </>
   );
