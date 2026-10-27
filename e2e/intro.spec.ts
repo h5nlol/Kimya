@@ -10,7 +10,7 @@ test.setTimeout(90_000); // the first page load of a cold dev server is slow
 
 const isPhone = (t: TestInfo) => t.project.name.startsWith('phone');
 const variant = (t: TestInfo) => t.project.name; // desktop-light | desktop-dark | phone-light | phone-dark = the public/intro/ folder names
-const TOTAL = 13;
+const TOTAL = 14;
 
 function shot(page: Page, testInfo: TestInfo, name: string) {
   const dir = path.join('shots', 'intro');
@@ -42,10 +42,11 @@ async function reopen(page: Page, phone: boolean) {
 
 test('opens on the first visit and remembers that it was closed', async ({ page }) => {
   await open(page);
-  await expect(title(page)).toHaveText('Welcome to Kimya');
+  await expect(title(page)).toHaveText('Welcome to Kimya 1.1');
   await expect(win(page)).toContainText('A free chemistry workspace for pharmacy students');
   await expect(win(page)).toContainText('Made by Al-Hassan, third-year pharmacy student.');
   await expect(win(page)).not.toContainText(/universit|college/i);
+  await expect(win(page).locator('.intro-new')).toHaveText('New in 1.1 Kimya can now guess how a molecule smells.'); // only the smell feature is announced
   await expect(count(page)).toHaveText(`1 / ${TOTAL}`);
   expect(await page.evaluate(() => localStorage.getItem('kimya.intro.v1'))).toBeNull(); // stored when it is closed
   await left(page).click();
@@ -70,7 +71,7 @@ test('Close / Previous / Next / Start drawing: labels switch and the buttons nav
   await expect(title(page)).toHaveText('Draw atoms and bonds');
   await left(page).click();
   await expect(left(page)).toHaveText('Close'); // back on page 1
-  await expect(title(page)).toHaveText('Welcome to Kimya');
+  await expect(title(page)).toHaveText('Welcome to Kimya 1.1');
   for (let i = 1; i < TOTAL; i++) await right(page).click();
   await expect(count(page)).toHaveText(`${TOTAL} / ${TOTAL}`);
   await expect(right(page)).toHaveText('Start drawing');
@@ -94,6 +95,20 @@ test('every page has a title, a subtitle and a screenshot (device + theme varian
   }
 });
 
+test('the Smell tutorial page follows Targets and names the tab and the button', async ({ page }) => {
+  await open(page);
+  for (let n = 2; n <= 9; n++) await right(page).click();
+  await expect(title(page)).toHaveText('Predict smell');
+  await expect(count(page)).toHaveText(`9 / ${TOTAL}`);
+  await expect(win(page).locator('.intro-sub')).toContainText('Smell tab');
+  await expect(win(page).locator('.intro-sub')).toContainText('vanillin');
+  await left(page).click();
+  await expect(title(page)).toHaveText('Predict targets');
+  await right(page).click();
+  await right(page).click();
+  await expect(title(page)).toHaveText('3D view');
+});
+
 test('Esc closes; arrow keys turn the pages', async ({ page }) => {
   await open(page);
   await page.keyboard.press('ArrowRight');
@@ -113,8 +128,9 @@ test('English <-> Arabic: RTL window, chemistry text stays LTR', async ({ page }
   await win(page).getByRole('button', { name: 'العربية' }).click();
   await expect(win(page)).toHaveAttribute('dir', 'rtl');
   await expect(win(page)).toHaveAttribute('lang', 'ar');
-  await expect(title(page)).toHaveText('أهلاً بك في كيميا');
+  await expect(title(page)).toHaveText('أهلاً بك في كيميا 1.1');
   await expect(win(page)).toContainText('الحسن');
+  await expect(win(page).locator('.intro-new')).toContainText('جديد في 1.1');
   await expect(left(page)).toHaveText('إغلاق');
   await expect(right(page)).toContainText('التالي');
   await expect(win(page).locator('.intro-sub bdi[dir="ltr"]')).toHaveText('ADME'); // the abbreviation stays Latin and LTR
@@ -131,7 +147,7 @@ test('English <-> Arabic: RTL window, chemistry text stays LTR', async ({ page }
   await expect(count(page)).toHaveText(`1 / ${TOTAL}`);
   await win(page).getByRole('button', { name: 'English' }).click();
   await expect(win(page)).toHaveAttribute('dir', 'ltr');
-  await expect(title(page)).toHaveText('Welcome to Kimya');
+  await expect(title(page)).toHaveText('Welcome to Kimya 1.1');
 });
 
 test('the logo draws itself, and shows its final state at once for reduced motion', async ({ page }, testInfo) => {
@@ -155,7 +171,7 @@ test('reopen from Help > Introduction & tutorial, always at page 1', async ({ pa
   await expect(win(page)).toHaveCount(0);
   await reopen(page, isPhone(testInfo));
   await expect(win(page)).toBeVisible();
-  await expect(title(page)).toHaveText('Welcome to Kimya');
+  await expect(title(page)).toHaveText('Welcome to Kimya 1.1');
 });
 
 test('layout: centred modal on desktop, full-screen sheet with 44 px targets on phone', async ({ page }, testInfo) => {
@@ -186,7 +202,7 @@ test('layout: centred modal on desktop, full-screen sheet with 44 px targets on 
   expect(testInfo.project.name.endsWith('dark') ? red > 180 : red < 80).toBe(true);
   for (let n = 2; n <= TOTAL; n++) {
     await right(page).click();
-    if ([2, 7, 10, 13].includes(n)) { await page.waitForTimeout(300); await shot(page, testInfo, String(n)); }
+    if ([2, 9, 12, 14].includes(n)) { await page.waitForTimeout(300); await shot(page, testInfo, String(n)); }
   }
 });
 

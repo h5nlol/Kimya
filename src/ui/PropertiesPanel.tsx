@@ -6,6 +6,7 @@ import { Check, Copy, X } from 'lucide-react';
 import type { Action, Analysis, AppState, Doc, MolProps } from '../types';
 import { AdmePanel } from './AdmePanel';
 import { TargetsPanel } from './TargetsPanel';
+import { SmellPanel } from './SmellPanel';
 import { insertFromText } from './structure';
 import { TargetGate } from './AnalysisTarget';
 
@@ -147,15 +148,16 @@ export function PropertiesBody({ doc, analysis }: { doc: Doc; analysis: Analysis
   return <div className="props-body">{content}</div>;
 }
 
-type TabId = 'props' | 'adme' | 'targets';
+type TabId = 'props' | 'adme' | 'targets' | 'smell';
 const TABS: { id: TabId; label: string }[] = [
   { id: 'props', label: 'Properties' },
   { id: 'adme', label: 'ADME' },
   { id: 'targets', label: 'Targets' },
+  { id: 'smell', label: 'Smell' },
 ];
 
 /**
- * Properties · ADME · Targets. All three stay mounted (inactive ones hidden) so ADME results survive a tab switch.
+ * Properties · ADME · Targets · Smell. All stay mounted (inactive ones hidden) so ADME results survive a tab switch.
  * Desktop: tab bar replaces the panel title; `trailing` is the close button. Phone: the same bar sits at the top of the sheet body.
  */
 export function PanelTabs({ state, analysis, dispatch, trailing }: { state: AppState; analysis: Analysis | null; dispatch: Dispatch<Action>; trailing?: ReactNode }) {
@@ -192,6 +194,9 @@ export function PanelTabs({ state, analysis, dispatch, trailing }: { state: AppS
       <div id="ppanel-targets" role="tabpanel" aria-labelledby="ptab-targets" className="ppanel" hidden={tab !== 'targets'}>
         <TargetGate doc={doc}>{(d) => <TargetsPanel doc={d} onInsertSmiles={(smiles) => insertFromText(() => state, dispatch, smiles)} />}</TargetGate>
       </div>
+      <div id="ppanel-smell" role="tabpanel" aria-labelledby="ptab-smell" className="ppanel" hidden={tab !== 'smell'}>
+        <TargetGate doc={doc}>{(d) => <SmellPanel doc={d} />}</TargetGate>
+      </div>
     </>
   );
 }
@@ -199,7 +204,7 @@ export function PanelTabs({ state, analysis, dispatch, trailing }: { state: AppS
 /** Desktop right panel, 280px, collapsible. */
 export function PropertiesPanel({ state, analysis, dispatch, onClose }: { state: AppState; analysis: Analysis | null; dispatch: Dispatch<Action>; onClose: () => void }) {
   return (
-    <aside className="props" aria-label="Properties, ADME and Targets">
+    <aside className="props" aria-label="Properties, ADME, Targets and Smell">
       <PanelTabs
         state={state} analysis={analysis} dispatch={dispatch}
         trailing={<button type="button" className="btn-icon" aria-label="Close panel" title="Close" onClick={onClose}><X size={16} aria-hidden /></button>}

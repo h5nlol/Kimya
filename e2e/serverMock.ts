@@ -13,6 +13,8 @@ export type Mock = {
   setDown: (down: boolean) => void;
   /** Make the next n /adme calls answer with HTTP 422. */
   failAdme: (n: number) => void;
+  /** Make the next n /smell calls answer with HTTP 422. */
+  failSmell: (n: number) => void;
 };
 
 /** Settings stored before the app starts: serverUrl '' = offline. */
@@ -27,10 +29,11 @@ export async function useServer(page: Page, serverUrl: string): Promise<void> {
 }
 
 export async function mockServer(page: Page, opts: { down?: boolean; gnina?: boolean } = {}): Promise<Mock> {
-  const m: Mock = { requests: [], setDown: () => {}, failAdme: () => {} };
-  let down = !!opts.down, admeFails = 0, polls = 0;
+  const m: Mock = { requests: [], setDown: () => {}, failAdme: () => {}, failSmell: () => {} };
+  let down = !!opts.down, admeFails = 0, smellFails = 0, polls = 0;
   m.setDown = (d) => { down = d; };
   m.failAdme = (n) => { admeFails = n; };
+  m.failSmell = (n) => { smellFails = n; };
   const json = (route: Route, body: string, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: CORS, body });
   await page.route(`${MOCK_URL}/**`, async (route) => {
     const req = route.request();
@@ -46,6 +49,11 @@ export async function mockServer(page: Page, opts: { down?: boolean; gnina?: boo
       return json(route, JSON.stringify(h));
     }
     if (p === '/adme') return admeFails-- > 0 ? json(route, '{"detail":"bad"}', 422) : json(route, fx('adme-ibuprofen.json'));
+    if (p === '/smell') {
+      if (smellFails-- > 0) return json(route, '{"detail":"bad"}', 422);
+      const smi = String((body as { smiles?: string } | undefined)?.smiles ?? '');
+      return json(route, fx(/C=O/.test(smi) ? 'smell-vanillin.json' : 'smell-ibuprofen.json')); // vanillin or ibuprofen, whatever was drawn
+    }
     if (p === '/dock') { polls = 0; return json(route, fx('dock-submit.json')); }
     if (p.startsWith('/dock/')) {
       const seq = ['dock-queued.json', 'dock-running.json', 'dock-done.json'];

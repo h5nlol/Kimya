@@ -1,5 +1,5 @@
 // Screenshots for the intro + tutorial window (src/intro). Drives the real app with Playwright and writes
-//   public/intro/{desktop,phone}-{light,dark}/NN.webp   (NN = 01..12, one per tutorial page, see src/intro/pages.ts)
+//   public/intro/{desktop,phone}-{light,dark}/NN.webp   (NN = 01..13, one per tutorial page, see src/intro/pages.ts)
 //   src/intro/rings.json                                  (accent-ring rectangles, % of each image; the window draws them)
 //
 // Usage (needs a running dev server; for the real ADME / docking server start it with KIMYA_SERVER_URL + KIMYA_API_KEY in the
@@ -33,6 +33,7 @@ const VARIANTS = {
 
 const IBUPROFEN = 'CC(C)Cc1ccc(cc1)C(C)C(=O)O';
 const ASPIRIN = 'CC(=O)Oc1ccccc1C(=O)O';
+const VANILLIN = 'COc1cc(C=O)ccc1O';
 const INDINAVIR = 'CC(C)(C)NC(=O)[C@@H]1CN(CCN1C[C@@H](C[C@@H](Cc2ccccc2)C(=O)N[C@H]3[C@@H](Cc4ccccc34)O)O)Cc5cccnc5';
 
 const rings = JSON.parse(fs.readFileSync(RINGS_FILE, 'utf8'));
@@ -110,7 +111,7 @@ async function run(name, v, browser, conv) {
 
   try {
     const flow = phone ? (await import('./intro-shots-phone.mjs')).flow : (await import('./intro-shots-desktop.mjs')).flow;
-    await flow({ page, snap, paste, wait, BASE, IBUPROFEN, ASPIRIN, INDINAVIR, only: (n) => !PAGES || PAGES.has(n) });
+    await flow({ page, snap, paste, wait, BASE, IBUPROFEN, ASPIRIN, INDINAVIR, VANILLIN, only: (n) => !PAGES || PAGES.has(n) });
   } catch (e) {
     if (DEBUG_DIR) fs.writeFileSync(path.join(DEBUG_DIR, `${name}-FAIL.png`), await page.screenshot());
     throw e;

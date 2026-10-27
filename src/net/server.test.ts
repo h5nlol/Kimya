@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetFetchCachedForTests } from './fetchCached';
-import { JobError, MAX_SMILES, getHealth, parseAdme, parseDockStatus, pollDock, postAdme, postDock, sdfToAtoms } from './server';
+import { JobError, MAX_SMILES, getHealth, parseAdme, parseDockStatus, parseSmell, pollDock, postAdme, postDock, postSmell, sdfToAtoms } from './server';
 
 const BASE = 'https://kimya.test';
 const json = (body: unknown, init: ResponseInit = {}) => new Response(JSON.stringify(body), { status: 200, ...init });
@@ -27,7 +27,22 @@ const ADME = {
   warnings: ['one note'],
 };
 
+const SMELL = {
+  input: { smiles: 'COc1cc(C=O)ccc1O', canonical: 'COc1cc(C=O)ccc1O' },
+  descriptors: [{ name: 'vanilla', probability: 0.86 }, { name: 'sweet', probability: 0.87 }, { name: 'fishy', probability: 0.001 }, { name: '', probability: 0.5 }],
+  model: { kind: 'model', note: 'Probability that an expert would use the word.' },
+  warnings: [],
+};
+
 describe('parsers', () => {
+  it('parseSmell sorts by probability, drops unusable rows and rejects a wrong shape', () => {
+    const r = parseSmell(SMELL);
+    expect(r.descriptors.map((d) => d.name)).toEqual(['sweet', 'vanilla', 'fishy']);
+    expect(r.note).toMatch(/expert/);
+    expect(() => parseSmell({ descriptors: [] })).toThrow(/unexpected/);
+    expect(() => parseSmell({ nope: 1 })).toThrow(/unexpected/);
+  });
+
   it('parseAdme keeps the contract fields and defaults the optional ones', () => {
     const r = parseAdme(ADME);
     expect(r.input.canonical).toBe('CC(C)Cc1ccc(C(C)C(=O)O)cc1');
@@ -89,6 +104,16 @@ describe('calls', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     await settle(postAdme('CCN', { base: BASE })); // a different structure is a new request
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('postSmell posts {smiles} and caches by canonical SMILES', async () => {
+    fetchMock.mockImplementation(async () => json(SMELL));
+    const a = await settle(postSmell('COc1cc(C=O)ccc1O', { base: BASE }));
+    expect(a.descriptors[0]!.name).toBe('sweet');
+    expect(fetchMock.mock.calls[0]![0]).toBe(`${BASE}/smell`);
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ smiles: 'COc1cc(C=O)ccc1O' });
+    await settle(postSmell('COc1cc(C=O)ccc1O', { base: BASE }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('postAdme refuses an overlong SMILES before any request', async () => {

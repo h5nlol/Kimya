@@ -1,5 +1,5 @@
 // Phone (375x812, touch) flow for scripts/intro-shots.mjs: one snap() per tutorial page, in page order.
-export async function flow({ page, snap, paste, wait, BASE, ASPIRIN, INDINAVIR, only }) {
+export async function flow({ page, snap, paste, wait, BASE, ASPIRIN, INDINAVIR, VANILLIN, only }) {
   await page.goto(BASE);
   await page.waitForSelector('svg[data-canvas]');
   await wait(2500); // RDKit
@@ -7,7 +7,7 @@ export async function flow({ page, snap, paste, wait, BASE, ASPIRIN, INDINAVIR, 
   const tool = (label) => bar.locator(`[aria-label="${label}"]`);
   const el = (sym) => bar.getByRole('button', { name: `Element ${sym}`, exact: true });
   const bottom = [0, 312]; // lower part of the screen: canvas, sheet, toolbar
-  const maxPage = Math.max(...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].filter(only));
+  const maxPage = Math.max(...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].filter(only));
   const openMenu = async (menu, item) => {
     await page.getByRole('button', { name: 'Open menu' }).click();
     await page.locator('.drawer .acc-head', { hasText: new RegExp(`^${menu}$`) }).click();
@@ -94,7 +94,25 @@ export async function flow({ page, snap, paste, wait, BASE, ASPIRIN, INDINAVIR, 
   }
   if (maxPage < 8) return;
 
-  // 08 3D view
+  // 08 Smell: vanillin (vanilla), predicted by the real server
+  await page.getByRole('tab', { name: 'Smell' }).click();
+  if (only(8)) {
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Delete');
+    await paste(page, VANILLIN);
+    await wait(1200);
+    await page.getByRole('button', { name: 'Predict smell' }).click();
+    await page.getByTestId('smell-result').waitFor({ timeout: 90_000 });
+    await wait(600);
+    await snap(8, [0, 312], [page.locator('.sm-bars')]);
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Delete');
+    await paste(page, ASPIRIN); // back to the structure the next pages use
+    await wait(1200);
+  }
+  if (maxPage < 9) return;
+
+  // 09 3D view
   await page.getByRole('tab', { name: 'Properties' }).click();
   await page.locator('.sheet-head').focus();
   await page.keyboard.press('ArrowDown');
@@ -102,10 +120,10 @@ export async function flow({ page, snap, paste, wait, BASE, ASPIRIN, INDINAVIR, 
   await bar.getByRole('button', { name: '3D Optimization' }).scrollIntoViewIfNeeded();
   await bar.getByRole('button', { name: '3D Optimization' }).click();
   await wait(5000);
-  await snap(8, [0, 150]);
-  if (maxPage < 9) return;
+  await snap(9, [0, 150]);
+  if (maxPage < 10) return;
 
-  // 09 Protein
+  // 10 Protein
   await page.getByRole('button', { name: 'Close 3D Viewer' }).click();
   await page.locator('svg[data-canvas]').first().click({ position: { x: 300, y: 300 } });
   await page.keyboard.press('Control+a');
@@ -127,9 +145,9 @@ export async function flow({ page, snap, paste, wait, BASE, ASPIRIN, INDINAVIR, 
   await site.scrollIntoViewIfNeeded();
   await site.click();
   await wait(3500);
-  await snap(9, [0, 140]);
-  if (maxPage < 10) return;
-  // 10 Docking: Dock, GNINA, Start docking, poses
+  await snap(10, [0, 140]);
+  if (maxPage < 11) return;
+  // 11 Docking: Dock, GNINA, Start docking, poses
   const dock = page.getByRole('button', { name: 'Dock', exact: true });
   await dock.scrollIntoViewIfNeeded();
   await dock.click();
@@ -142,10 +160,10 @@ export async function flow({ page, snap, paste, wait, BASE, ASPIRIN, INDINAVIR, 
   await wait(2500);
   await page.locator('.dock-results').evaluate((e) => e.scrollIntoView({ block: 'start' }));
   await wait(800);
-  await snap(10, [0, 170], [page.locator('.dock-table tbody tr').first()]);
-  if (maxPage < 11) return;
+  await snap(11, [0, 170], [page.locator('.dock-table tbody tr').first()]);
+  if (maxPage < 12) return;
 
-  // 11 Text, pictures, pen
+  // 12 Text, pictures, pen
   await page.getByRole('button', { name: 'Close 3D Viewer' }).click();
   await wait(500);
   await page.locator('svg[data-canvas]').first().click({ position: { x: 300, y: 300 } });
@@ -164,14 +182,14 @@ export async function flow({ page, snap, paste, wait, BASE, ASPIRIN, INDINAVIR, 
   for (let i = 0; i <= 22; i++) await page.mouse.move(100 + i * 8, 570 + Math.sin(i / 2.2) * 5);
   await page.mouse.up();
   await page.mouse.move(187, 30);
-  await snap(11, bottom, [tool('Text'), tool('Pen'), tool('Eraser')]);
+  await snap(12, bottom, [tool('Text'), tool('Pen'), tool('Eraser')]);
 
-  // 12 Save / Open / Export from the drawer
+  // 13 Save / Open / Export from the drawer
   await tool('Select/Move').click();
   await page.getByRole('button', { name: 'Open menu' }).click();
   await page.locator('.drawer .acc-head', { hasText: /^File$/ }).click();
   const exp = page.locator('.drawer').getByRole('menuitem', { name: 'Export', exact: true });
   await exp.click();
   await wait(300);
-  await snap(12, [0, 290], [exp, page.locator('.drawer').getByRole('menuitem', { name: /(.svg)/ })]);
+  await snap(13, [0, 290], [exp, page.locator('.drawer').getByRole('menuitem', { name: /(.svg)/ })]);
 }

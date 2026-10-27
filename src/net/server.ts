@@ -1,4 +1,4 @@
-// Client for the Kimya analysis server (SPEC B1, server/): /health, /adme, /dock. Every call goes through fetchCached.
+// Client for the Kimya analysis server (SPEC B1, server/): /health, /adme, /smell, /dock. Every call goes through fetchCached.
 // Pure (no React); the health state machine lives in serverHealth.ts. Types follow the JSON contract in SPEC.md B1.
 import { fetchCached } from './fetchCached';
 import { getSettings } from '../settings';
@@ -16,6 +16,14 @@ export type AdmeResponse = {
   input: { smiles: string; canonical: string };
   species74: { smiles: string; fraction?: number }[];
   values: AdmeValue[];
+  warnings: string[];
+};
+export type SmellDescriptor = { name: string; probability: number };
+export type SmellResponse = {
+  input: { smiles: string; canonical: string };
+  /** All odor words, highest probability first. */
+  descriptors: SmellDescriptor[];
+  note?: string;
   warnings: string[];
 };
 export type DockEngine = 'auto' | 'vina' | 'gnina';
@@ -77,6 +85,21 @@ export function parseAdme(x: unknown): AdmeResponse {
   };
 }
 
+export function parseSmell(x: unknown): SmellResponse {
+  if (!isObj(x) || !Array.isArray(x.descriptors)) throw bad('smell');
+  const descriptors = x.descriptors.filter(isObj)
+    .map((d) => ({ name: String(d.name ?? ''), probability: Number(d.probability) }))
+    .filter((d) => d.name && Number.isFinite(d.probability))
+    .sort((a, b) => b.probability - a.probability);
+  if (!descriptors.length) throw bad('smell');
+  const inp = isObj(x.input) ? x.input : {};
+  const model = isObj(x.model) ? x.model : {};
+  return {
+    input: { smiles: String(inp.smiles ?? ''), canonical: String(inp.canonical ?? '') },
+    descriptors, note: typeof model.note === 'string' && model.note ? model.note : undefined, warnings: arr(x.warnings).map(String),
+  };
+}
+
 export function parseDockStatus(x: unknown): DockStatus {
   if (!isObj(x) || !['queued', 'running', 'done', 'error'].includes(String(x.status))) throw bad('docking');
   const st: DockStatus = { status: x.status as DockStatus['status'] };
@@ -126,6 +149,12 @@ export async function getHealth(o: CallOpts = {}): Promise<Health> {
 export async function postAdme(smiles: string, o: CallOpts = {}): Promise<AdmeResponse> {
   if (smiles.length > MAX_SMILES) throw new Error(`This structure's SMILES is longer than ${MAX_SMILES} characters; the server won't take it.`);
   return parseAdme(await guard(fetchCached(url('/adme', o.base), { method: 'POST', body: JSON.stringify({ smiles }), ttlDays: 3, timeoutMs: 30_000, signal: o.signal }), o.base));
+}
+
+/** POST /smell, cached on this device by the canonical SMILES (the key is method + url + body). */
+export async function postSmell(smiles: string, o: CallOpts = {}): Promise<SmellResponse> {
+  if (smiles.length > MAX_SMILES) throw new Error(`This structure's SMILES is longer than ${MAX_SMILES} characters; the server won't take it.`);
+  return parseSmell(await guard(fetchCached(url('/smell', o.base), { method: 'POST', body: JSON.stringify({ smiles }), ttlDays: 3, timeoutMs: 30_000, signal: o.signal }), o.base));
 }
 
 /** POST /dock: a new job (or an instant answer for an identical one). Never cached. */

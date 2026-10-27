@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import type { PointerEvent as RPointerEvent, ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Flower2, X } from 'lucide-react';
 import '@fontsource/ibm-plex-sans-arabic/400.css';
 import '@fontsource/ibm-plex-sans-arabic/500.css';
 import '@fontsource/ibm-plex-sans-arabic/600.css';
@@ -38,7 +38,7 @@ const fill = (text: string, vars: Record<string, string | number>) => text.repla
 
 type Props = { phone: boolean; dark: boolean; onClose: () => void };
 
-/** Introduction + tutorial window: page 1 is the welcome (animated wordmark), pages 2-13 are screenshots of the real app. */
+/** Introduction + tutorial window: page 1 is the welcome (animated wordmark), pages 2-14 are screenshots of the real app. */
 export function Intro({ phone, dark, onClose }: Props) {
   const [page, setPage] = useState(0);
   const [lang, setLang] = useState<Lang>(loadLang);
@@ -118,6 +118,7 @@ export function Intro({ phone, dark, onClose }: Props) {
           <div className="intro-text" aria-live="polite">
             <h2 className="intro-title">{rich(t(`${id}.title` as Key, lang))}</h2>
             <p className="intro-sub">{rich(t(sub, lang))}</p>
+            {page === 0 && <p className="intro-new"><span className="intro-badge"><Flower2 size={12} aria-hidden />{rich(t('intro.newBadge', lang))}</span> {t('intro.new', lang)}</p>}
             {page === 0 && <p className="intro-credit">{t('intro.credit', lang)}</p>}
           </div>
         </div>
