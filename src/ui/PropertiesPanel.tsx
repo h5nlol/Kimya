@@ -22,7 +22,7 @@ export function Formula({ text }: { text: string }) {
         const charge = m?.[2];
         return (
           <Fragment key={i}>
-            {i > 0 && '·'}
+            {i > 0 && <>·<wbr /></>}
             {body.split(/(\d+)/).map((p, j) => (j % 2 ? <sub key={j}>{p}</sub> : p))}
             {charge && <sup>{charge}</sup>}
           </Fragment>
