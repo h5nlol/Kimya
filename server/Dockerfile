@@ -90,6 +90,8 @@ ENV HOME=/home/user \
     KIMYA_DATA_DIR=/home/user/data
 WORKDIR /home/user/app
 COPY --chown=user app ./app
+# Smell (odor) model: 5 checkpoints + meta.json (~42 MB), loaded at start-up by app/smell/service.py
+COPY --chown=user smell/models ./smell/models
 COPY --chown=user tests ./tests
 COPY --chown=user pytest.ini ./
 

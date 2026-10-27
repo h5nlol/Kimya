@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 
 const TARGET = (process.env.KIMYA_SERVER_URL || '').replace(/\/+$/, '');
 const TIMEOUT_MS = 25_000; // dock is async jobs + polling, so every call is short
-const ALLOWED = /^\/(health|adme|dock(\/[A-Za-z0-9_-]{1,64})?)$/; // only the server's own endpoints: this is not an open proxy
+const ALLOWED = /^\/(health|adme|smell|dock(\/[A-Za-z0-9_-]{1,64})?)$/; // only the server's own endpoints: this is not an open proxy
 
 const send = (res: ServerResponse, status: number, body: unknown) => {
   res.statusCode = status;

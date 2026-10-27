@@ -18,6 +18,7 @@ from .auth import key_matches
 from .config import LOCAL_ORIGINS, VERCEL_ORIGIN_REGEX, Settings
 from .db import Store, cache_key
 from .dock import jobs as jobs_mod
+from .smell import service as smell_service
 from .dock.isolated import JobFailed, run_isolated
 from .dock.box import validate_box
 from .dock.engines import EngineError
@@ -35,6 +36,10 @@ jobs_mod.register_user_errors(ReceptorError, LigandError, EngineError, FetchErro
 
 # ---- request models ------------------------------------------------------------------------------
 class AdmeRequest(BaseModel):
+    smiles: str
+
+
+class SmellRequest(BaseModel):
     smiles: str
 
 
@@ -87,11 +92,14 @@ def create_app(
     availability: Callable[[], dict[str, bool]] | None = None,
     warm: Callable[[], None] | None = None,
     adme_compute: Callable[..., dict] | None = None,
+    smell_compute: Callable[..., dict] | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
     store = store or Store(settings.db_path)
     adme_limit = RateLimiter(settings.adme_per_min, 60.0)
     dock_limit = RateLimiter(settings.dock_per_hour, 3600.0)
+    smell_limit = RateLimiter(settings.smell_per_min, 60.0)
+    smell_dir = settings.smell_dir or smell_service.DEFAULT_DIR
     avail = availability or (lambda: default_availability(settings))
     compute = adme_compute or adme_service.compute
 
@@ -105,6 +113,11 @@ def create_app(
         # Blocks until the ADMET models are in memory, so the first student request is not a 30 s one.
         if settings.warm_admet:
             (warm or admet.load)()
+        if settings.warm_smell and smell_compute is None:
+            try:
+                smell_service.load(smell_dir)
+            except (OSError, ValueError) as e:  # no weights on this server: /smell answers 503, everything else works
+                log.warning("smell models not loaded: %s", e)
         manager.start()
         yield
         manager.stop()
@@ -135,7 +148,7 @@ def create_app(
 
     @app.get("/")
     def root():
-        return {"name": "Kimya analysis server", "version": __version__, "endpoints": ["/health", "/adme", "/dock", "/dock/{id}", "/docs"]}
+        return {"name": "Kimya analysis server", "version": __version__, "endpoints": ["/health", "/adme", "/smell", "/dock", "/dock/{id}", "/docs"]}
 
     @app.get("/health")
     def health():
@@ -146,6 +159,20 @@ def create_app(
         adme_limit.enforce(ip(request), "ADME requests")
         try:
             return compute(body.smiles, store, max_smiles=settings.max_smiles, use_pubchem=settings.pubchem)
+        except chem.InputError as e:
+            raise HTTPException(422, str(e)) from e
+
+    @app.post("/smell")
+    def post_smell(body: SmellRequest, request: Request):
+        smell_limit.enforce(ip(request), "smell requests")
+        try:
+            if smell_compute:
+                return smell_compute(body.smiles, store, max_smiles=settings.max_smiles)
+            try:
+                models = smell_service.load(smell_dir)
+            except (OSError, ValueError) as e:
+                raise HTTPException(503, "The smell model is not installed on this server.") from e
+            return smell_service.compute(body.smiles, store, max_smiles=settings.max_smiles, models=models)
         except chem.InputError as e:
             raise HTTPException(422, str(e)) from e
 

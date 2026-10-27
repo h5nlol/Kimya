@@ -22,7 +22,7 @@ JSON in, JSON out. Errors are `{"detail": "..."}` with HTTP 422 (bad input), 429
 
 ### `GET /health`
 ```json
-{"version": "0.1.0",
+{"version": "1.1.0",
  "tools": {"rdkit": "2026.3.6", "admet_ai": "2.0.1", "dimorphite_dl": "2.1.0", "meeko": "0.8.0", "vina": "1.2.7",
            "plip": "3.0.1", "pdbfixer": "1.12.0", "openmm": "8.6.1", "gnina": "1.3.3", "autogrid4": "4.2.9", "...": "..."}}
 ```
@@ -50,6 +50,18 @@ so a cold start looks like a slow first request, never a half-working server.
 | PubChem | `pubchem_xlogp3` (deposited XLOGP3), `pubchem_exp_logp`, `pubchem_exp_solubility` (mg/L). Only when the compound is in PubChem; the `source.url` is the compound page. Median of the values PubChem lists; a note gives the count and range |
 
 A PubChem failure is a `warnings` entry, never an error, and such a response is not cached.
+
+### `POST /smell` `{"smiles": "COc1cc(C=O)ccc1O"}`
+```json
+{"input": {"smiles": "...", "canonical": "..."},
+ "descriptors": [{"name": "sweet", "probability": 0.8715}, {"name": "vanilla", "probability": 0.8632}, "... 138 words, highest first"],
+ "model": {"kind": "model", "ensemble_size": 5, "note": "...", "source": {"tool": "...", "citation": "...", "doi": "..."}},
+ "warnings": []}
+```
+Odor prediction: an OpenPOM-style message-passing network (plain PyTorch port, 5-model ensemble, weights in `smell/models/`, loaded at start-up)
+trained on the Leffingwell and Good Scents Company fragrance data (138 odor words, multi-label). Each probability is the chance that an expert
+would use that word, not an intensity. Trained on fragrance molecules, so it can be wrong for drugs. 503 if the weights are not installed.
+`KIMYA_SMELL_PER_MIN` (default 30) limits requests per IP per minute.
 
 ### `POST /dock`
 ```json

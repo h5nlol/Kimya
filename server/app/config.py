@@ -43,6 +43,7 @@ class Settings:
     cpus: int = field(default_factory=lambda: max(1, _int("KIMYA_CPUS", available_cpus())))
     adme_per_min: int = field(default_factory=lambda: _int("KIMYA_ADME_PER_MIN", 30))
     dock_per_hour: int = field(default_factory=lambda: _int("KIMYA_DOCK_PER_HOUR", 6))
+    smell_per_min: int = field(default_factory=lambda: _int("KIMYA_SMELL_PER_MIN", 30))
     # Number of reverse proxies in front of the app (HF Spaces = 1). The client IP is the
     # entry that many places from the right of X-Forwarded-For. 0 = ignore the header.
     proxy_hops: int = field(default_factory=lambda: _int("KIMYA_PROXY_HOPS", 1))
@@ -53,6 +54,8 @@ class Settings:
     max_receptor_atoms: int = field(default_factory=lambda: _int("KIMYA_MAX_RECEPTOR_ATOMS", 15000))
     pubchem: bool = field(default_factory=lambda: _bool("KIMYA_PUBCHEM", True))
     warm_admet: bool = field(default_factory=lambda: _bool("KIMYA_WARM_ADMET", True))
+    warm_smell: bool = field(default_factory=lambda: _bool("KIMYA_WARM_SMELL", True))
+    smell_dir: str = field(default_factory=lambda: os.environ.get("KIMYA_SMELL_DIR", ""))  # empty = server/smell/models
     autogrid: str = field(default_factory=lambda: os.environ.get("KIMYA_AUTOGRID", "autogrid4"))
     gnina: str = field(default_factory=lambda: os.environ.get("KIMYA_GNINA", "gnina"))
     gnina_timeout_s: int = field(default_factory=lambda: _int("KIMYA_GNINA_TIMEOUT", 1800))
