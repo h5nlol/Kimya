@@ -21,6 +21,11 @@ from .features import featurize
 from .model import MPNNPOM, collate
 
 DEFAULT_DIR = Path(__file__).resolve().parents[2] / "smell" / "models"
+RECORDED_FILE = Path(__file__).resolve().parents[2] / "smell" / "recorded.json"
+RECORDED_SOURCE = (
+    "Good Scents Company + Leffingwell odor labels, as curated in the OpenPOM dataset "
+    "(Sanchez-Lengeling B, et al. arXiv:1910.10685; github.com/ARY2260/openpom, MIT)."
+)
 SOURCE = {
     "tool": "OpenPOM-style MPNN ensemble",
     "citation": "Lee BK, et al. A principal odor map unifies diverse tasks in human olfactory perception. Science 2023, 381, 999-1006. "
@@ -52,6 +57,20 @@ class SmellModels:
             return torch.stack([m(*batch)[0][0] for m in self.models]).mean(0).numpy()
 
 
+_recorded: dict[str, list[str]] | None = None
+
+
+def recorded_labels(m: Chem.Mol) -> list[str]:
+    """Odor words recorded in the dataset for this structure (canonical SMILES without stereo), or []."""
+    global _recorded
+    if _recorded is None:
+        try:
+            _recorded = json.loads(RECORDED_FILE.read_text(encoding="utf8"))
+        except (OSError, ValueError):
+            _recorded = {}
+    return _recorded.get(Chem.MolToSmiles(m, isomericSmiles=False), [])
+
+
 _lock = threading.Lock()
 _loaded: dict[str, SmellModels] = {}
 
@@ -66,7 +85,7 @@ def load(directory: Path | str = DEFAULT_DIR) -> SmellModels:
 
 def smell_versions(models: SmellModels | None = None) -> dict[str, str]:
     t = python_tools()
-    v = {k: t.get(k, "") for k in ("rdkit", "torch")} | {"schema": "1"}
+    v = {k: t.get(k, "") for k in ("rdkit", "torch")} | {"schema": "2"}
     if models is not None:
         v["models"] = f"{len(models.models)}x:{models.meta.get('trained', '')}"
     return v
@@ -112,5 +131,9 @@ def compute(
         },
         "warnings": warnings,
     }
+    rec = recorded_labels(m)
+    if rec:
+        result["recorded"] = rec
+        result["recorded_source"] = RECORDED_SOURCE
     store.cache_put(key, "smell", result)
     return result

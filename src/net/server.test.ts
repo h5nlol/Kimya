@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetFetchCachedForTests } from './fetchCached';
-import { JobError, MAX_SMILES, getHealth, parseAdme, parseDockStatus, parseSmell, pollDock, postAdme, postDock, postSmell, sdfToAtoms } from './server';
+import { JobError, MAX_SMILES, WAKE_MAX_MS, getHealth, parseAdme, parseDockStatus, parseSmell, pollDock, postAdme, postDock, postSmell, onWakeChange, sdfToAtoms, withWaking } from './server';
 
 const BASE = 'https://kimya.test';
 const json = (body: unknown, init: ResponseInit = {}) => new Response(JSON.stringify(body), { status: 200, ...init });
@@ -39,6 +39,7 @@ describe('parsers', () => {
     const r = parseSmell(SMELL);
     expect(r.descriptors.map((d) => d.name)).toEqual(['sweet', 'vanilla', 'fishy']);
     expect(r.note).toMatch(/expert/);
+    expect(parseSmell({ ...SMELL, recorded: ['animal', 'floral'] }).recorded).toEqual(['animal', 'floral']);
     expect(() => parseSmell({ descriptors: [] })).toThrow(/unexpected/);
     expect(() => parseSmell({ nope: 1 })).toThrow(/unexpected/);
   });
@@ -123,7 +124,64 @@ describe('calls', () => {
 
   it('rate limit and server errors become readable messages', async () => {
     fetchMock.mockImplementation(async () => new Response('', { status: 429 }));
-    await expect(settle(postAdme('CCO', { base: BASE }), 40_000)).rejects.toThrow(/busy right now/);
+    await expect(postAdme('CCO', { base: BASE })).rejects.toThrow('Too many requests, try again in a minute.');
+    expect(fetchMock).toHaveBeenCalledTimes(1); // a real error: no retry
+  });
+
+  it('422 and 500 are shown at once, without waking retries', async () => {
+    fetchMock.mockImplementation(async () => new Response('', { status: 422 }));
+    await expect(settle(postSmell('CCO', { base: BASE }), 1000)).rejects.toThrow(/HTTP 422/);
+    fetchMock.mockImplementation(async () => new Response('', { status: 500 }));
+    await expect(settle(postSmell('CCC', { base: BASE }), 1000)).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('waking: 504, a network error and a timeout are retried after 3, 5, 8 s and then succeed, announcing the wake-up', async () => {
+    const t: number[] = [];
+    const seq = [() => new Response('', { status: 504 }), () => { throw new TypeError('Failed to fetch'); }, () => new Response('', { status: 502 }), () => json(SMELL)];
+    fetchMock.mockImplementation(async () => { t.push(Date.now()); return seq[t.length - 1]!(); });
+    const events: boolean[] = [];
+    onWakeChange((_b, w) => events.push(w));
+    const r = await settle(postSmell('COc1cc(C=O)ccc1O', { base: BASE }), 60_000);
+    onWakeChange(undefined);
+    expect(r.descriptors[0]!.name).toBe('sweet');
+    expect(t).toHaveLength(4);
+    expect(t.slice(1).map((x, i) => Math.round((x - t[i]!) / 1000))).toEqual([3, 5, 8]);
+    expect(events).toEqual([true, true, true, false]);
+  });
+
+  it('waking: gives up after ~3.5 minutes with a clear message', async () => {
+    fetchMock.mockImplementation(async () => new Response('', { status: 503 }));
+    const p = postAdme('CCO', { base: BASE });
+    const assertion = expect(p).rejects.toThrow(/still starting up/);
+    await vi.advanceTimersByTimeAsync(WAKE_MAX_MS + 20_000);
+    await assertion;
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(15);
+    expect(fetchMock.mock.calls.length).toBeLessThan(30);
+  });
+
+  it('withWaking: other errors and cancellation stop at once', async () => {
+    const fn = vi.fn(async () => { throw new Error('bad'); });
+    await expect(withWaking(fn, { base: BASE })).rejects.toThrow('bad');
+    expect(fn).toHaveBeenCalledTimes(1);
+    const ctl = new AbortController();
+    const woke = Object.assign(new Error('x'), { transient: true });
+    const g = vi.fn(async () => { throw woke; });
+    const p = withWaking(g, { base: BASE, signal: ctl.signal });
+    const assertion = expect(p).rejects.toThrow(/Cancelled/);
+    await vi.advanceTimersByTimeAsync(100);
+    ctl.abort();
+    await assertion;
+    expect(g).toHaveBeenCalledTimes(1);
+  });
+
+  it('pollDock retries a failed poll silently', async () => {
+    const done = { status: 'done', result: { engine: 'vina', scoring: 'vina', poses: [{ rank: 1, score_kcal: -9, sdf: 'x' }], interactions: [], prep_log: [], citations: [] } };
+    const seq = [() => new Response('', { status: 502 }), () => json({ status: 'running' }), () => json(done)];
+    let n = 0;
+    fetchMock.mockImplementation(async () => seq[n++]!());
+    const r = await settle(pollDock('job1', { base: BASE }), 30_000);
+    expect(r.engine).toBe('vina');
   });
 
   it('pollDock: queued -> running -> done, one request every 2 s, statuses reported', async () => {

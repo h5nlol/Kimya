@@ -68,3 +68,12 @@ def test_endpoint_503_without_weights(tmp_path):
     s = Settings(api_key="", warm_admet=False, smell_dir=str(tmp_path))
     with TestClient(create_app(s, store=Store(":memory:"), runner=lambda *a: {})) as c:
         assert c.post("/smell", json={"smiles": "CCO"}).status_code == 503
+
+
+def test_recorded_labels(model_dir):
+    models = service.SmellModels(model_dir)
+    store = Store(":memory:")
+    skatole = service.compute("Cc1c[nH]c2ccccc12", store, models=models)
+    assert {"animal", "floral"} <= set(skatole["recorded"]) and skatole["recorded_source"]
+    assert "vanilla" in service.compute("COc1cc(C=O)ccc1O", store, models=models)["recorded"]
+    assert "recorded" not in service.compute("[Na+].[Cl-]", store, models=models)  # not in the dataset

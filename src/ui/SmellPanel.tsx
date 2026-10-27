@@ -102,11 +102,13 @@ export function SmellPanel({ doc }: { doc: Doc }) {
         <section className={'sm-res' + (stale ? ' stale' : '')} aria-label="Predicted smell" data-testid="smell-result">
           <h3 className="adme-h">{all ? `All ${res.res.descriptors.length} odor words` : `Top ${Math.min(TOP, res.res.descriptors.length)} odor words`}</h3>
           {res.res.warnings.length > 0 && <ul className="adme-warn">{res.res.warnings.map((w, i) => <li key={i} className="props-note">{w}</li>)}</ul>}
+          {!!res.res.recorded?.length && <p className="sm-recorded" data-testid="smell-recorded"><strong>Recorded in Good Scents / Leffingwell:</strong> {res.res.recorded.join(', ')}</p>}
           {all && more}
           <Bars items={shown} accentFirst />
           {!all && more}
           <p className="sm-caveat props-note"><strong>Predicted.</strong> Trained on fragrance molecules, may be inaccurate for drugs.</p>
           {res.res.note && <p className="props-note">{res.res.note}</p>}
+          {!!res.res.recorded?.length && <p className="props-note">Descriptors come from perfumery databases, which describe smells as used diluted in perfumes, so notorious molecules (e.g. skatole, indole) may read as floral or animal.</p>}
         </section>
       )}
       <p className="adme-caption">Model: OpenPOM (Lee et al., Science 2023; MIT). Data: Leffingwell (CC BY-NC) and The Good Scents Company.</p>

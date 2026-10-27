@@ -95,9 +95,10 @@ test.describe('ADME: trusted analysis (server)', () => {
   test('server down: clear message with Retry; the quick local analysis still works', async ({ page }, info) => {
     test.setTimeout(90_000);
     await useServer(page, MOCK_URL);
+    await page.addInitScript(() => { (window as unknown as { __KIMYA_WAKE_MS__: number }).__KIMYA_WAKE_MS__ = 4000; }); // wake budget 3.5 min -> 4 s
     const mock = await mockServer(page, { down: true });
     await openAdme(page, isPhone(info));
-    const down = page.locator('.adme-srvstate .props-error');
+    const down = page.getByRole('tabpanel', { name: 'ADME' }).locator('.adme-srvstate .props-error');
     await expect(down).toContainText('not reachable', { timeout: 60_000 });
     await page.getByRole('button', { name: /^Analyze/ }).first().click();
     await expect(page.locator('.adme-results')).toContainText('C13H18O2', { timeout: 15_000 });
@@ -187,6 +188,7 @@ test.describe('Dock panel: server engine', () => {
   test('server down: clear error with Retry, in-browser engine takes over', async ({ page }) => {
     test.setTimeout(90_000);
     await useServer(page, MOCK_URL);
+    await page.addInitScript(() => { (window as unknown as { __KIMYA_WAKE_MS__: number }).__KIMYA_WAKE_MS__ = 4000; }); // wake budget 3.5 min -> 4 s
     const mock = await mockServer(page, { down: true });
     await dockReady(page);
     const alert = page.getByRole('alert').filter({ hasText: 'not reachable' });

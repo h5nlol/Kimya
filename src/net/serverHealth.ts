@@ -1,22 +1,25 @@
 // Shared "is the analysis server up?" state for Settings, the ADME tab and the Dock panel: off | checking | waking | ok | down.
-// HF Spaces sleep, so a first answer can take about a minute: after 3 s the state says "waking" and the check keeps trying.
+// The Azure app scales to zero, so a first answer can take minutes: after 3 s (or the first 502/503/504 / timeout) the state says "waking" and the
+// check keeps retrying (server.ts withWaking) for ~3.5 min before it says "down". Any later call that has to wait for a wake-up flips the state too.
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
-import { getHealth, type Health } from './server';
+import { getHealth, onWakeChange, type Health } from './server';
 import { useSettings } from '../settings';
 
 export type HealthState = { url: string; status: 'off' | 'checking' | 'waking' | 'ok' | 'down'; health?: Health; error?: string };
-export const WAKING_TEXT = 'Waking the server (up to ~1 min)…';
+export const WAKING_TEXT = 'Waking the server… (this can take up to a few minutes the first time)';
 
 const WAKING_AFTER_MS = 3000;
-const ROUNDS = 2; // each round is one fetchCached call (it already retries and times out on its own)
-const GAP_MS = 1500;
 
 let state: HealthState = { url: '', status: 'off' };
 let run = 0;
 let pending: Promise<Health> | null = null;
 const listeners = new Set<() => void>();
 const set = (s: HealthState) => { state = s; listeners.forEach((l) => l()); };
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+onWakeChange((url, waking) => {
+  if (state.url !== url || state.status === 'off') return;
+  if (waking) set({ ...state, status: 'waking' });
+  else if (state.status === 'waking' && state.health) set({ ...state, status: 'ok' }); // a call finished after a wake-up; a health check settles its own state
+});
 
 /** Start (or restart) a check of `url`. Resolves with the health, rejects with a readable error. */
 export function recheck(url: string): Promise<Health> {
@@ -25,21 +28,15 @@ export function recheck(url: string): Promise<Health> {
   set({ url, status: 'checking' });
   const timer = setTimeout(() => { if (id === run && state.status === 'checking') set({ url, status: 'waking' }); }, WAKING_AFTER_MS);
   const p = (async () => {
-    let err: unknown;
-    for (let round = 0; round < ROUNDS; round++) {
-      try {
-        const health = await getHealth({ base: url });
-        if (id === run) set({ url, status: 'ok', health });
-        return health;
-      } catch (e) {
-        err = e;
-        if (id !== run) break;
-        if (round < ROUNDS - 1) await sleep(GAP_MS);
-      }
+    try {
+      const health = await getHealth({ base: url });
+      if (id === run) set({ url, status: 'ok', health });
+      return health;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (id === run) set({ url, status: 'down', error: msg });
+      throw new Error(msg);
     }
-    const msg = err instanceof Error ? err.message : String(err);
-    if (id === run) set({ url, status: 'down', error: msg });
-    throw new Error(msg);
   })().finally(() => clearTimeout(timer));
   p.catch(() => { /* surfaced through the state */ });
   pending = p;

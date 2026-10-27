@@ -5,6 +5,9 @@ import '@fontsource/ibm-plex-sans/500.css';
 import '@fontsource/ibm-plex-sans/600.css';
 import './theme.css';
 import App from './App';
+import { prewarm } from './net/server';
+
+prewarm();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

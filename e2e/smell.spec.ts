@@ -25,6 +25,8 @@ test.describe('Smell tab', () => {
     await expect(rows.first()).toHaveClass(/top/);
     await expect(res.locator('.sm-bars li.top')).toHaveCount(1);
     await expect(rows.first().locator('.sm-pct')).toHaveText(/^\d+%$/);
+    await expect(page.getByTestId('smell-recorded')).toContainText('Recorded in Good Scents / Leffingwell: chocolate, creamy, sweet, vanilla');
+    await expect(res).toContainText('Descriptors come from perfumery databases');
     await expect(res).toContainText('Predicted. Trained on fragrance molecules, may be inaccurate for drugs.');
     await expect(page.getByTestId('smell-panel')).toContainText('Model: OpenPOM (Lee et al., Science 2023; MIT). Data: Leffingwell (CC BY-NC) and The Good Scents Company.');
     expect(mock.requests.find((r) => r.path === '/smell')?.body).toEqual({ smiles: 'COc1cc(C=O)ccc1O' });
@@ -68,9 +70,24 @@ test.describe('Smell tab', () => {
     await expect(err).toHaveCount(0);
   });
 
+  test('a waking server (503) shows the waking note, retries by itself and then answers; no error', async ({ page }, info) => {
+    test.setTimeout(90_000);
+    await useServer(page, MOCK_URL);
+    const mock = await mockServer(page);
+    mock.wakeSmell(2);
+    await openSmell(page, isPhone(info), VANILLIN);
+    await expect(page.getByRole('button', { name: 'Predict smell' })).toBeEnabled({ timeout: 20_000 });
+    await page.getByRole('button', { name: 'Predict smell' }).click();
+    await expect(page.getByTestId('smell-panel')).toContainText('Waking the server', { timeout: 10_000 });
+    await expect(page.getByTestId('smell-result')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(mock.requests.filter((r) => r.path === '/smell')).toHaveLength(3);
+  });
+
   test('server down: clear message with Retry', async ({ page }, info) => {
     test.setTimeout(90_000);
     await useServer(page, MOCK_URL);
+    await page.addInitScript(() => { (window as unknown as { __KIMYA_WAKE_MS__: number }).__KIMYA_WAKE_MS__ = 4000; }); // wake budget 3.5 min -> 4 s
     const mock = await mockServer(page, { down: true });
     await openSmell(page, isPhone(info), VANILLIN);
     const down = page.locator('.smell .adme-srvstate .props-error');

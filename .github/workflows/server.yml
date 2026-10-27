@@ -54,6 +54,7 @@ jobs:
           curl -fsS -X POST -H 'Content-Type: application/json' -d '{"smiles":"COc1cc(C=O)ccc1O"}' http://127.0.0.1:7860/smell > /tmp/smell.json
           jq -c '.descriptors[:5]' /tmp/smell.json
           jq -e '[.descriptors[:3][].name] | index("vanilla")' /tmp/smell.json > /dev/null || { echo "vanilla is not in the top 3 for vanillin"; exit 1; }
+          jq -e '.recorded | index("vanilla")' /tmp/smell.json > /dev/null || { echo "vanillin has no recorded vanilla label"; exit 1; }
       - name: Dock smoke (MK1 into 1HSG with the default engine = GNINA, deploy gate)
         timeout-minutes: 6
         run: |

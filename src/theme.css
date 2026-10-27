@@ -1099,6 +1099,7 @@ h1, h2, h3, p { margin: 0; }
 .sm-bars li.top .sm-bar > span { background: var(--accent); }
 .sm-bars li.top .sm-name { font-weight: 600; }
 .sm-pct { text-align: right; color: var(--text-2); font-size: 12px; }
+.sm-recorded { margin: 6px 0 8px; font-size: 13px; }
 .sm-more { margin: 10px 0 2px; }
 .sm-caveat { padding-top: 10px; }
 .phone .sm-more { height: 44px; font-size: 15px; }

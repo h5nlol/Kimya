@@ -8,6 +8,21 @@ const TARGET = (process.env.KIMYA_SERVER_URL || '').replace(/\/+$/, '');
 const TIMEOUT_MS = 25_000; // dock is async jobs + polling, so every call is short
 const ALLOWED = /^\/(health|adme|smell|dock(\/[A-Za-z0-9_-]{1,64})?)$/; // only the server's own endpoints: this is not an open proxy
 
+
+// Browser calls come from our own pages only: Origin (Referer when the browser sends none, e.g. a same-origin GET) must be kimya.site, www.kimya.site,
+// a preview of this project on vercel.app (kimya-*.vercel.app, or this deployment's own VERCEL_URL / VERCEL_BRANCH_URL) or localhost. Not a security
+// boundary against non-browser clients (they can set any header): it stops other websites from using our key and quota from their visitors' browsers.
+function originAllowed(req: IncomingMessage): boolean {
+  const h = (n: string) => { const v = req.headers[n]; return Array.isArray(v) ? v[0] : v; };
+  const raw = h('origin') || h('referer');
+  if (!raw) return false;
+  let host: string;
+  try { host = new URL(raw).hostname.toLowerCase(); } catch { return false; }
+  const own = [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL].filter(Boolean);
+  return host === 'kimya.site' || host === 'www.kimya.site' || host === 'localhost' || host === '127.0.0.1'
+    || /^kimya(-[a-z0-9]+)*\.vercel\.app$/.test(host) || own.includes(host);
+}
+
 const send = (res: ServerResponse, status: number, body: unknown) => {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json');
@@ -33,6 +48,7 @@ function clientIp(req: IncomingMessage): string {
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const method = req.method ?? 'GET';
   if (method !== 'GET' && method !== 'POST') return send(res, 405, { detail: 'Method not allowed' });
+  if (!originAllowed(req)) return send(res, 403, { detail: 'Forbidden' });
   const u = new URL(req.url ?? '/', 'http://localhost');
   const path = u.pathname.replace(/^\/api\/kimya/, '') || '/';
   if (!ALLOWED.test(path)) return send(res, 404, { detail: 'Not found' });

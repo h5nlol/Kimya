@@ -58,6 +58,10 @@ A PubChem failure is a `warnings` entry, never an error, and such a response is 
  "model": {"kind": "model", "ensemble_size": 5, "note": "...", "source": {"tool": "...", "citation": "...", "doi": "..."}},
  "warnings": []}
 ```
+When the structure (largest fragment, canonical SMILES without stereo) is in the Good Scents / Leffingwell dataset, the response also has
+`"recorded": ["animal", "floral", "fruity"]` and `"recorded_source"` (lookup: `smell/recorded.json`, 4983 molecules, built by `smell/train/build_recorded.py`
+from `curated_GS_LF_merged_4983.csv`). These are the labels perfumers recorded, not a prediction.
+
 Odor prediction: an OpenPOM-style message-passing network (plain PyTorch port, 5-model ensemble, weights in `smell/models/`, loaded at start-up)
 trained on the Leffingwell and Good Scents Company fragrance data (138 odor words, multi-label). Each probability is the chance that an expert
 would use that word, not an intensity. Trained on fragrance molecules, so it can be wrong for drugs. 503 if the weights are not installed.
@@ -139,6 +143,14 @@ comes from Dimorphite-DL, so a sulfonamide such as acetazolamide is docked neutr
 * Concurrency: one docking worker by default (`KIMYA_WORKERS`). One web process only: the queue and the limiter live in memory.
 * Isolation: every docking job runs in its own child process (`python -m app.dock.worker`, `app/dock/isolated.py`). A native crash (OpenBabel, OpenMM, Vina), an out-of-memory kill or a Vina call that holds the GIL for minutes therefore cannot take the web server down or freeze `/dock/{id}`; the job ends with a clear error ("The calculation stopped unexpectedly (signal SIGABRT). Submit the job again ...") and the stack (faulthandler) goes to the server log. The child is the preferred victim of the kernel OOM killer (`oom_score_adj` 1000). `KIMYA_CPUS` defaults to the container's CPU quota, not the host's core count.
 * CORS: `https://*.vercel.app`, `http://localhost:5173`, plus `KIMYA_ORIGINS`.
+
+## Current protections (what stands between the internet and the server)
+
+1. **API key.** The Azure app only answers requests that carry `X-Kimya-Key` (`KIMYA_API_KEY`, kept in `server/.env.local` locally and as a secret on Vercel and Azure). The browser never sees it: it calls the same-origin Vercel proxy `api/_kimya-proxy.ts` (`/api/kimya/*`), which adds the key. The proxy forwards only `/health`, `/adme`, `/smell`, `/dock` and `/dock/{id}`, with a 25 s timeout.
+2. **Origin check in the proxy.** A request whose `Origin` (or, when the browser sends none, `Referer`) host is not `kimya.site`, `www.kimya.site`, a `kimya-*.vercel.app` preview (or the deployment's own `VERCEL_URL`) or `localhost` gets 403. This keeps other websites from spending our quota through their visitors' browsers; a script can still forge the header, so the key and the limits below are the real protection.
+3. **Per-IP limits.** The proxy sends the browser's address as `X-Kimya-Client-Ip`; the server limits per IP: `/adme` and `/smell` per minute, new docking jobs per hour (see above), and a 429 with `Retry-After` when exceeded.
+4. **Cache.** Results are cached by SHA-256 of the canonical inputs plus tool versions, so repeating a request costs nothing and does not count against the dock limit.
+5. **Scale to zero and budget alert.** The Azure Container App scales to zero when idle (a cold start takes 1 to 3 minutes; the web client shows "Waking the server" and retries on its own for about 3.5 minutes), and an Azure budget alert on the resource group flags spend early.
 
 ## Environment variables
 

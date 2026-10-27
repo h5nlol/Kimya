@@ -92,6 +92,8 @@ WORKDIR /home/user/app
 COPY --chown=user app ./app
 # Smell (odor) model: 5 checkpoints + meta.json (~42 MB), loaded at start-up by app/smell/service.py
 COPY --chown=user smell/models ./smell/models
+# Recorded odor labels (Good Scents / Leffingwell, 4983 molecules, ~340 kB) shown next to the prediction
+COPY --chown=user smell/recorded.json ./smell/recorded.json
 COPY --chown=user tests ./tests
 COPY --chown=user pytest.ini ./
 

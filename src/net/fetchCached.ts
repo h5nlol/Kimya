@@ -8,7 +8,11 @@ export type FetchCachedOpts = {
   as?: 'json' | 'arrayBuffer' | 'text'; // default 'json'
   signal?: AbortSignal;
   timeoutMs?: number;            // per attempt; default 20 s
+  quick?: boolean;               // fail fast: no 429/5xx/network retries inside the call (the caller retries, see withWaking in server.ts)
 };
+/** An Error from this module: `status` is the HTTP status; `transient` = a timeout, a dropped connection or 502/503/504 (a sleeping server may recover). */
+export type NetError = Error & { status?: number; transient?: boolean };
+const tag = (e: Error, extra: { status?: number; transient?: boolean }): NetError => Object.assign(e, extra);
 
 const DAY = 86_400_000;
 const BACKOFF_MS = [2000, 4000, 8000];
@@ -123,13 +127,13 @@ function retryAfterMs(res: Response): number | null {
   return Number.isNaN(date) ? null : Math.max(0, date - Date.now());
 }
 
-const httpError = (status: number, label: string): Error =>
+const httpError = (status: number, label: string): Error => tag(
   new Error(
     status === 429 ? `${label} is busy right now (rate limit). Try again in a minute.`
     : isServerError(status) ? `${label} isn't responding right now (server error). Try again later.`
     : status === 404 ? `${label} has no result for this request.`
     : `${label} returned an error (HTTP ${status}).`,
-  );
+  ), { status, transient: status === 502 || status === 503 || status === 504 });
 
 async function request(url: string, host: string, opts: FetchCachedOpts, signal: AbortSignal): Promise<Response> {
   const label = hostLabel(host);
@@ -153,19 +157,19 @@ async function request(url: string, host: string, opts: FetchCachedOpts, signal:
       res = await fetch(url, { ...base, signal: ctl.signal });
     } catch (e) {
       if (signal.aborted) throw abortReason(signal);
-      if (state.timedOut) throw new Error(`${label} took too long to respond. Try again later.`);
+      if (state.timedOut) throw tag(new Error(`${label} took too long to respond. Try again later.`), { transient: true });
       if ((e as { name?: string })?.name === 'AbortError') throw abortError();
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
       // ChEMBL's 5xx error pages carry no CORS headers, so the browser reports them as a plain network failure: treat that like a 5xx and retry.
-      if (!offline && serverRetries < SERVER_RETRIES) { serverRetries++; await sleep(BACKOFF_MS[attempt], signal); continue; }
-      throw new Error(offline ? 'No internet connection.' : `Could not reach ${label}. Check your connection and try again.`);
+      if (!offline && serverRetries < (opts.quick ? 0 : SERVER_RETRIES)) { serverRetries++; await sleep(BACKOFF_MS[attempt], signal); continue; }
+      throw tag(new Error(offline ? 'No internet connection.' : `Could not reach ${label}. Check your connection and try again.`), { transient: !offline });
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', onParentAbort);
     }
     if (res.ok) return res;
     const server = isServerError(res.status);
-    if ((res.status === 429 && attempt < BACKOFF_MS.length) || (server && serverRetries < SERVER_RETRIES)) {
+    if (!opts.quick && ((res.status === 429 && attempt < BACKOFF_MS.length) || (server && serverRetries < SERVER_RETRIES))) {
       const wait = retryAfterMs(res) ?? BACKOFF_MS[attempt];
       if (wait > MAX_RETRY_AFTER_MS) throw httpError(res.status, label);
       if (server) serverRetries++;
@@ -198,7 +202,7 @@ export function fetchCached<T = unknown>(url: string, opts: FetchCachedOpts = {}
     const ctl = new AbortController();
     const f: Flight = { ctl, subs: 0, promise: Promise.resolve() };
     // Total-time cap: aborts everything in this call with a readable reason (also stops a hung body read).
-    const cap = setTimeout(() => ctl.abort(new Error(`${hostLabel(abs.hostname)} took too long to respond. Try again later.`)), TOTAL_CAP_MS);
+    const cap = setTimeout(() => ctl.abort(tag(new Error(`${hostLabel(abs.hostname)} took too long to respond. Try again later.`), { transient: true })), TOTAL_CAP_MS);
     f.promise = (async () => {
       const hit = await cacheGet(key);
       if (hit && Date.now() - hit.at < ttl) return hit.data;
