@@ -48,4 +48,6 @@ npm run check
 
 ## Licence
 
-Proprietary — Copyright (c) 2026 h5n. All rights reserved. See [LICENSE](LICENSE). Third-party components keep their own licences (above).
+MIT — Copyright (c) 2026 h5n. See [LICENSE](LICENSE).
+
+Two exceptions, set out in [LICENSE](LICENSE): the odour model weights (`server/smell/models/`) and `server/smell/recorded.json` are derived from the Leffingwell (CC BY-NC) and Good Scents odour datasets and are for non-commercial research and education only; third-party components keep their own licences (above).
